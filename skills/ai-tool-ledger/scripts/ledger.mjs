@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import {createRequire} from 'node:module';
 import os from 'node:os';
 import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {createBackup,archiveExpiredBackups} from './backups.mjs';
 
 const args=process.argv.slice(2), command=args.shift();
@@ -56,8 +57,94 @@ function defaultWorkbookPath(){
 const file=path.resolve(opt('workbook')||defaultWorkbookPath());
 const root=opt('dependency-root')||process.env.AI_TOOL_LEDGER_DEPENDENCY_ROOT;
 const require=root?createRequire(path.join(path.resolve(root),'__ledger__.cjs')):createRequire(import.meta.url);
+const scriptDir=path.dirname(fileURLToPath(import.meta.url));
+const openpyxlHelper=path.join(scriptDir,'xlsx_openpyxl.py');
+
 let Workbook,SpreadsheetFile,FileBlob;
-try{({Workbook,SpreadsheetFile,FileBlob}=require('@oai/artifact-tool'));}catch{throw Error('缺少 @oai/artifact-tool；请使用当前应用已有依赖，通过 --dependency-root 或 AI_TOOL_LEDGER_DEPENDENCY_ROOT 指向 node_modules。不会自动安装或扫描其他应用。');}
+let backend=null;
+
+function probeCommand(cmd, probeArgs){
+ try{
+  execFileSync(cmd,probeArgs,{encoding:'utf8',stdio:'pipe',windowsHide:true});
+  return true;
+ }catch{
+  return false;
+ }
+}
+
+function resolveBackend(){
+ // 第 1 级：优先使用当前应用内置的 @oai/artifact-tool（如 Codex）
+ try{
+  ({Workbook,SpreadsheetFile,FileBlob}=require('@oai/artifact-tool'));
+  return {kind:'artifact-tool',label:'@oai/artifact-tool'};
+ }catch{}
+
+ // 第 2 级：探测本机已安装 openpyxl 的 Python
+ for(const pyCmd of process.platform==='win32'?['python','py','python3']:['python3','python']){
+  const checkArgs=pyCmd==='py'?['-3','-c','import openpyxl']:['-c','import openpyxl'];
+  if(probeCommand(pyCmd,checkArgs)){
+   return {
+    kind:'openpyxl',
+    label:`${pyCmd} (openpyxl)`,
+    cmd:pyCmd,
+    prefixArgs:pyCmd==='py'?['-3',openpyxlHelper]:[openpyxlHelper]
+   };
+  }
+ }
+
+ // 第 3 级：探测 uv，自动在隔离缓存中以 uv run --with openpyxl 运行（适合新设备）
+ if(probeCommand('uv',['--version'])){
+  return {
+   kind:'openpyxl',
+   label:'uv run --with openpyxl',
+   cmd:'uv',
+   prefixArgs:['run','--with','openpyxl',openpyxlHelper]
+  };
+ }
+
+ // 第 4 级：白板新设备，按安全规范不自动安装依赖，输出明确指引
+ throw Error(
+  '缺少可用的 Excel 读写引擎（已依次探测：@oai/artifact-tool、本机 Python openpyxl、uv）。' +
+  '为遵守安全规范不会自动安装依赖，请任选以下方式之一安装后重试：\n' +
+  '  1) 安装 uv（推荐，后续免手动装包）：irm https://astral.sh/uv/install.ps1 | iex\n' +
+  '  2) 或为本机 Python 安装 openpyxl：pip install openpyxl\n' +
+  '  3) 或在 Codex 环境下运行 / 通过 --dependency-root 指定 @oai/artifact-tool 所在 node_modules'
+ );
+}
+
+backend=resolveBackend();
+
+function runOpenpyxlHelper(action, xlsxPath, stdinPayload){
+ const out=execFileSync(backend.cmd,[...backend.prefixArgs,action,xlsxPath],{
+  encoding:'utf8',
+  input:stdinPayload===undefined?undefined:JSON.stringify(stdinPayload),
+  maxBuffer:50*1024*1024,
+  windowsHide:true
+ });
+ return JSON.parse(out);
+}
+
+async function readWorkbookSheets(xlsxPath){
+ if(backend.kind==='artifact-tool'){
+  const loaded=await SpreadsheetFile.importXlsx(await FileBlob.load(xlsxPath));
+  const info=await loaded.inspect({kind:'sheet',include:'id,name',maxChars:20000});
+  const metas=info.ndjson.split('\n').filter(Boolean).map(x=>JSON.parse(x)).filter(x=>x.name);
+  const sheets=metas.map(meta=>{
+   const s=loaded.worksheets.getItem(meta.name);
+   const range=s.getUsedRange();
+   return {
+    id:meta.id,
+    name:meta.name,
+    values:range.values,
+    hasFormulas:range.formulas.some(r=>r.some(v=>v))
+   };
+  });
+  return {wb:loaded,infoNdjson:info.ndjson,sheets};
+ }
+ const data=runOpenpyxlHelper('read',xlsxPath);
+ const infoNdjson=data.sheets.map((s,i)=>JSON.stringify({id:String(i+1),name:s.name})).join('\n');
+ return {wb:null,infoNdjson,sheets:data.sheets};
+}
 
 const legacyFields=['kind','name','purpose','version','status','path','source','check','checkedAt','notes'];
 const legacyHeaders=['类别','名称','用途说明','版本','当前状态','绝对地址','来源 / 范围','路径核实','核实日期','安装备注'];
@@ -134,17 +221,24 @@ async function verify(e, strict=false){
 let records=[], names=[...defaults], wb;
 if(await exists(file)){
  if(command==='init'){console.log('台账已存在，保留原文件：'+file);return;}
- wb=await SpreadsheetFile.importXlsx(await FileBlob.load(file));
- const info=await wb.inspect({kind:'sheet',include:'id,name',maxChars:20000});
- const sheets=info.ndjson.split('\n').filter(Boolean).map(x=>JSON.parse(x)).filter(x=>x.name);
+ const loaded=await readWorkbookSheets(file);
+ wb=loaded.wb;
+ const sheets=loaded.sheets;
  names=sheets.map(meta=>meta.name);
  if(command==='inspect'){
-  console.log(info.ndjson);
-  if(opt('preview-dir')){await fs.mkdir(opt('preview-dir'),{recursive:true});for(const meta of sheets){const s=wb.worksheets.getItem(meta.name),n=Math.min(7,s.getUsedRange().values.length);const blob=await wb.render({sheetName:meta.name,range:'A1:K'+n,scale:1,format:'png'});await fs.writeFile(path.join(opt('preview-dir'),meta.name+'.png'),new Uint8Array(await blob.arrayBuffer()));}}
+  console.log(loaded.infoNdjson);
+  if(opt('preview-dir')){
+   if(backend.kind==='artifact-tool'){
+    await fs.mkdir(opt('preview-dir'),{recursive:true});
+    for(const meta of sheets){const s=wb.worksheets.getItem(meta.name),n=Math.min(7,s.getUsedRange().values.length);const blob=await wb.render({sheetName:meta.name,range:'A1:K'+n,scale:1,format:'png'});await fs.writeFile(path.join(opt('preview-dir'),meta.name+'.png'),new Uint8Array(await blob.arrayBuffer()));}
+   } else {
+    console.error(`提示：当前使用 ${backend.label} 后端，跳过 --preview-dir PNG 渲染；台账查验不受影响。`);
+   }
+  }
   return;
  }
  for(const meta of sheets){
-  const s=wb.worksheets.getItem(meta.name), values=s.getUsedRange().values;
+  const values=meta.values;
   if(command==='migrate')continue;
   const legacy=JSON.stringify(values[2]?.slice(0,10))===JSON.stringify(legacyHeaders);
   if(!defaults.includes(meta.name)&&!meta.name.endsWith('自带')&&!(command==='redesign'&&/^(Codex|Claude|DeepSeekHarness)自行安装$/.test(meta.name)))throw Error('额外工作表，需要先审查：'+meta.name);
@@ -152,7 +246,7 @@ if(await exists(file)){
   const readFields=legacy?legacyFields:fields;
   if(!legacy&&JSON.stringify(values[2]?.slice(0,11))!==JSON.stringify(headers))throw Error('字段不符，停止以免丢失数据');
   if(values.some(r=>r.length>readFields.length&&r.slice(readFields.length).some(Boolean)))throw Error('存在额外字段');
-  if(s.getUsedRange().formulas.some(r=>r.some(v=>v)))throw Error('存在公式，停止以免丢失');
+  if(meta.hasFormulas)throw Error('存在公式，停止以免丢失');
   for(const row of values.slice(3)){
    if(!row[legacy?1:0])continue;
    const e={sheet:meta.name,...Object.fromEntries(readFields.map((k,i)=>[k,row[i]??'']))};
@@ -285,37 +379,49 @@ if(command==='consolidate'){
  if(!args.includes('--apply'))return;
 }
 
-wb=Workbook.create();
-for(const [i,name] of names.entries()){
- const s=wb.worksheets.add(name),rows=records.filter(e=>e.sheet===name),end=Math.max(4,rows.length+3);
- s.showGridLines=false;
- s.getRange('A1:D1').merge();s.getRange('A1').values=[[name+'组件清单']];
- s.getRange('A2:D2').merge();s.getRange('A2').values=[['截至 '+date()+'；'+(rows.length?rows.length+' 条；共用表示单一真理源资产，各应用同步状态由对应 Agent 联合核验':'等待对应 agent 自检登记')]];
- s.getRange('A3:K3').values=[headers];
- if(rows.length)s.getRange('A4:K'+end).values=rows.map(e=>fields.map(k=>e[k]||''));
- const all=s.getRange('A1:K'+end);all.format.font={name:'Microsoft YaHei',size:11};all.format.verticalAlignment='center';all.format.wrapText=true;all.format.horizontalAlignment='left';
- s.getRange('A1:K1').format.rowHeight=32;s.getRange('A1').format.font={size:16,bold:true,color:'#17365D'};
- s.getRange('A2:K2').format.rowHeight=28;
- s.getRange('A3:K3').format.rowHeight=30;s.getRange('A3:K3').format.fill='#17365D';s.getRange('A3:K3').format.font={bold:true,color:'#FFFFFF'};s.getRange('A3:K3').format.horizontalAlignment='center';
- s.getRange('A4:K'+end).format.rowHeight=42;
- const widths=[30,64,36,34,12,20,80,30,48,16,90];
- widths.forEach((w,c)=>s.getRange(String.fromCharCode(65+c)+'1:'+String.fromCharCode(65+c)+end).format.columnWidth=w);
- const table=s.tables.add('A3:K'+end,true,'Ledger'+i);table.style='TableStyleLight9';table.showFilterButton=true;
- s.freezePanes.freezeRows(3);
- s.getRange('I4:I'+end).conditionalFormats.add('containsText',{text:'不存在',format:{fill:'#FCE4D6',font:{color:'#9C0006'}}});
-}
-wb.recalculate();
 await fs.mkdir(path.dirname(file),{recursive:true});
 if(await exists(file)){
  await createBackup(file,agent,'执行 '+command+' 前保存原台账，供本次修改回退');
 }
 const staging=path.join(path.dirname(file),'.ledger-'+crypto.randomBytes(5).toString('hex')+'.xlsx');
-await (await SpreadsheetFile.exportXlsx(wb)).save(staging);
-const reopened=await SpreadsheetFile.importXlsx(await FileBlob.load(staging));
-let count=0;for(const name of names){const v=reopened.worksheets.getItem(name).getUsedRange().values;const rows=v.slice(3).filter(r=>r[0]);count+=rows.length;const expected=records.filter(e=>e.sheet===name).map(e=>fields.map(k=>e[k]||''));if(JSON.stringify(rows.map(row=>fields.map((_,index)=>row[index]||'')))!==JSON.stringify(expected))throw Error('回读字段不一致，原台账未覆盖：'+name);}
+if(backend.kind==='artifact-tool'){
+ wb=Workbook.create();
+ for(const [i,name] of names.entries()){
+  const s=wb.worksheets.add(name),rows=records.filter(e=>e.sheet===name),end=Math.max(4,rows.length+3);
+  s.showGridLines=false;
+  s.getRange('A1:D1').merge();s.getRange('A1').values=[[name+'组件清单']];
+  s.getRange('A2:D2').merge();s.getRange('A2').values=[['截至 '+date()+'；'+(rows.length?rows.length+' 条；共用表示单一真理源资产，各应用同步状态由对应 Agent 联合核验':'等待对应 agent 自检登记')]];
+  s.getRange('A3:K3').values=[headers];
+  if(rows.length)s.getRange('A4:K'+end).values=rows.map(e=>fields.map(k=>e[k]||''));
+  const all=s.getRange('A1:K'+end);all.format.font={name:'Microsoft YaHei',size:11};all.format.verticalAlignment='center';all.format.wrapText=true;all.format.horizontalAlignment='left';
+  s.getRange('A1:K1').format.rowHeight=32;s.getRange('A1').format.font={size:16,bold:true,color:'#17365D'};
+  s.getRange('A2:K2').format.rowHeight=28;
+  s.getRange('A3:K3').format.rowHeight=30;s.getRange('A3:K3').format.fill='#17365D';s.getRange('A3:K3').format.font={bold:true,color:'#FFFFFF'};s.getRange('A3:K3').format.horizontalAlignment='center';
+  s.getRange('A4:K'+end).format.rowHeight=42;
+  const widths=[30,64,36,34,12,20,80,30,48,16,90];
+  widths.forEach((w,c)=>s.getRange(String.fromCharCode(65+c)+'1:'+String.fromCharCode(65+c)+end).format.columnWidth=w);
+  const table=s.tables.add('A3:K'+end,true,'Ledger'+i);table.style='TableStyleLight9';table.showFilterButton=true;
+  s.freezePanes.freezeRows(3);
+  s.getRange('I4:I'+end).conditionalFormats.add('containsText',{text:'不存在',format:{fill:'#FCE4D6',font:{color:'#9C0006'}}});
+ }
+ wb.recalculate();
+ await (await SpreadsheetFile.exportXlsx(wb)).save(staging);
+} else {
+ runOpenpyxlHelper('write',staging,{date:date(),names,headers,fields,records});
+}
+const reopened=await readWorkbookSheets(staging);
+let count=0;
+for(const name of names){
+ const sheet=reopened.sheets.find(s=>s.name===name);
+ if(!sheet)throw Error('回读缺少工作表，原台账未覆盖：'+name);
+ const rows=sheet.values.slice(3).filter(r=>r[0]);
+ count+=rows.length;
+ const expected=records.filter(e=>e.sheet===name).map(e=>fields.map(k=>e[k]||''));
+ if(JSON.stringify(rows.map(row=>fields.map((_,index)=>row[index]||'')))!==JSON.stringify(expected))throw Error('回读字段不一致，原台账未覆盖：'+name);
+}
 if(count!==records.length)throw Error('回读记录数不一致，原台账未覆盖');
 await fs.rename(staging,file);
-console.log('保存并回读验证成功：'+file);
+console.log(`保存并回读验证成功（后端：${backend.label}）：`+file);
 if(['upsert','remove','migrate','redesign','consolidate'].includes(command)){
  try{await archiveExpiredBackups(file);}catch(error){console.error('台账已保存，但过期备份归档未完成：'+error.message);}
 }
@@ -325,8 +431,12 @@ if(await exists(inspectSidecar)){
  await fs.rename(inspectSidecar,path.join(scratch,path.basename(inspectSidecar)));
 }
 if(opt('preview-dir')){
- await fs.mkdir(opt('preview-dir'),{recursive:true});
- for(const name of names){const n=Math.min(7,Math.max(4,records.filter(r=>r.sheet===name).length+3));const blob=await wb.render({sheetName:name,range:'A1:D'+n,scale:1,format:'png'});await fs.writeFile(path.join(opt('preview-dir'),name+'.png'),new Uint8Array(await blob.arrayBuffer()));}
+ if(backend.kind==='artifact-tool'){
+  await fs.mkdir(opt('preview-dir'),{recursive:true});
+  for(const name of names){const n=Math.min(7,Math.max(4,records.filter(r=>r.sheet===name).length+3));const blob=await wb.render({sheetName:name,range:'A1:D'+n,scale:1,format:'png'});await fs.writeFile(path.join(opt('preview-dir'),name+'.png'),new Uint8Array(await blob.arrayBuffer()));}
+ } else {
+  console.error(`提示：当前使用 ${backend.label} 后端，跳过 --preview-dir PNG 渲染；Excel 已保存并通过回读校验。`);
+ }
 }
 }finally{
  if(lock){await lock.close();await fs.unlink(file+'.lock');}

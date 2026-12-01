@@ -31,7 +31,11 @@ description: 维护跨 Agent 共用的 AI 工具安装台账。安装、配置�
 
 ## 固定脚本使用
 
-使用当前应用已有的 Node 和 `@oai/artifact-tool`，不自动安装依赖，通过 `--dependency-root` 加载运行时。
+固定脚本自动按三级探测 Excel 读写引擎（均不私自安装依赖、不扫描其他 Agent 目录）：
+1. 优先使用当前应用内置的 `@oai/artifact-tool`（如 Codex，支持 `--dependency-root` 指定，含 `--preview-dir` PNG 渲染）；
+2. 自动回退至本机已安装 `openpyxl` 的 Python（配合 `scripts/xlsx_openpyxl.py`）；
+3. 若本机 Python 未装 `openpyxl`，自动回退至 `uv run --with openpyxl`（隔离缓存运行，适配新设备）；
+4. 若三者均缺失，停止执行并输出明确的安装指引。
 
 ```text
 node scripts/ledger.mjs inspect --agent Antigravity
