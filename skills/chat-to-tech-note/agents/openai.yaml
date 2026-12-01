@@ -1,0 +1,4 @@
+interface:
+  display_name: "聊天记录提纯技术笔记"
+  short_description: "将多轮 AI 聊天记录去水提纯为细节零丢失的结构化技术笔记，支持联动手册配图与差集核验"
+  default_prompt: "使用 $chat-to-tech-note 将目标聊天记录去水提纯并整合为细节零丢失的高密度结构化技术笔记。"

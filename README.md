@@ -13,10 +13,11 @@
 | **ai-tool-ledger** | [`skills/ai-tool-ledger`](skills/ai-tool-ledger) | 维护跨 Agent 共用的 AI 工具安装台账（Excel），支持组件安装自检与核实、集中备份（`.agent_backups`）与过期自动归档（`.agent_trash`）。 |
 | **baidu-netdisk-organize** | [`skills/baidu-netdisk-organize`](skills/baidu-netdisk-organize) | 百度网盘自动化分类整理：按文档/音频/截图/拍照/视频等固定桶分流、本地 OCR 与 CLIP 隐私隔离、待确认清单生成与服务端安全移动。 |
 | **github-open-source-discovery** | [`skills/github-open-source-discovery`](skills/github-open-source-discovery) | 按触发词持续检索、核验并增量收录 GitHub 开源项目，包含“检索与推荐底线”、电赛与电子信息专项跟踪及到期项目定期复核机制。 |
-| **markdown-technical-writing** | [`skills/markdown-technical-writing`](skills/markdown-technical-writing) | Markdown 技术文档规范：规范数值、物理量与常用单位书写，约束 LaTeX 公式排版与显示数学语法，确保 MathJax/KaTeX 跨平台渲染兼容。 |
+| **markdown-technical-writing** | [`skills/markdown-technical-writing`](skills/markdown-technical-writing) | Markdown 技术文档与配图规范：规范数值单位与 LaTeX 公式排版，支持 HTML `<figure>`/`flex` 限宽并排配图及脚本级单文件 Base64 无损压缩打包，确保 Typora 与 MathJax/KaTeX 渲染兼容。 |
 | **adversarial-doc-reviewer** | [`skills/adversarial-doc-reviewer`](skills/adversarial-doc-reviewer) | 学术论文与敏感方案红军对抗评审：模拟苛刻审稿人或对立视角挖掘逻辑漏洞与事实防御薄弱点，并在严格保全实验数据与事实前提下进行抗辩强化改写。 |
 | **pc-app-ledger** | [`skills/pc-app-ledger`](skills/pc-app-ledger) | 本机应用安装台账管理：支持 Windows 注册表与自定义盘符智能扫描勘察、按设备（天选 5 Pro、台式机）分文件维护 6 列极简账本、路径有效性巡检与一键私有云端同步。 |
 | **hardware-module-organize** | [`skills/hardware-module-organize`](skills/hardware-module-organize) | 电子信息与电赛硬件模块资料整理：按核心芯片规范命名、深度识别图纸/压缩包真实厂商并按厂商全称分层、防中文乱码安全解压与去套娃、合规归档副本并自动生成模块资料台账。 |
+| **chat-to-tech-note** | [`skills/chat-to-tech-note`](skills/chat-to-tech-note) | 对话记录提纯结构化技术笔记：对多轮 AI 聊天导出记录去水提纯、清洗脏表格、联动同目录 PDF 数据手册核验截取 300 DPI 原图，并执行二次差集零丢失核查。 |
 
 ---
 
