@@ -28,8 +28,10 @@
 | :--- | :--- | :--- | :--- |
 | **find-skills** | [`skills/find-skills`](skills/find-skills) | [`vercel-labs/skills`](https://github.com/vercel-labs/skills)<br>*(by Vercel Labs)* | 查找、核实、介绍和比较开源 Agent Skills 生态技能。**天痕深度定制增强版**：中文本土化、防幻觉强制核验 skills.sh 详情页功能、标注动态查询日期，并严格执行未授权禁止私自安装安全门禁。 |
 | **brainstorming** | [`skills/brainstorming`](skills/brainstorming) | [`obra/superpowers`](https://github.com/obra/superpowers)<br>*(by @obra)* | 协作式头脑风暴与架构设计：探索意图与约束、设计门禁把控、产出规范设计文档。本地版本修复了 `docs/specs/` 路径硬编码与断链依赖。 |
-| **opencli-browser** | [`skills/opencli-browser`](skills/opencli-browser) | [`jackwener/OpenCLI`](https://github.com/jackwener/OpenCLI)<br>*(by Jack Wener)* | 驱动真实 Chrome 窗口执行网页交互：提供选择器优先目标契约、复合表单控件识别、DOM 指纹防漂移、网络请求捕获与可机读结构化信封。 |
-| **opencli-usage** | [`skills/opencli-usage`](skills/opencli-usage) | [`jackwener/OpenCLI`](https://github.com/jackwener/OpenCLI)<br>*(by Jack Wener)* | OpenCLI 工具体系总入口与使用指南：提供全平台适配器发现、无头/有头浏览器桥接诊断、多格式输出与桌面应用 CDP 驱动规范。 |
+| **opencli-browser** | [`skills/opencli-browser`](skills/opencli-browser) | [`jackwener/OpenCLI`](https://github.com/jackwener/OpenCLI)<br>*(by Jack Wener)* | 驱动 Chrome/Edge 窗口执行页面交互、已登录会话绑定、网络请求分析与原生标签页/标签组管理（已同步至 `@jackwener/opencli@2.0.3`）。 |
+| **opencli-usage** | [`skills/opencli-usage`](skills/opencli-usage) | [`jackwener/OpenCLI`](https://github.com/jackwener/OpenCLI)<br>*(by Jack Wener)* | OpenCLI 工具体系总入口与使用指南：提供命令发现、JSON 结构化输出、多配置文件与内置技能读取规范（已同步至 `@jackwener/opencli@2.0.3`）。 |
+| **opencli-adapter-author** | [`skills/opencli-adapter-author`](skills/opencli-adapter-author) | [`jackwener/OpenCLI`](https://github.com/jackwener/OpenCLI)<br>*(by Jack Wener)* | 编写与完善 OpenCLI 站点 JS 适配器：结合实时页面侦察、网络接口分析、结构化校验与参考模板开发可复用命令（同步自 `@jackwener/opencli@2.0.3`）。 |
+| **opencli-autofix** | [`skills/opencli-autofix`](skills/opencli-autofix) | [`jackwener/OpenCLI`](https://github.com/jackwener/OpenCLI)<br>*(by Jack Wener)* | OpenCLI 适配器自动自愈维修指南：采集失败 trace、分析 DOM/API 漂移并安全修补重试，验证通过后生成上游 Issue 草稿（同步自 `@jackwener/opencli@2.0.3`）。 |
 
 ---
 
