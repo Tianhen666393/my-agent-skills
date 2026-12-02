@@ -53,8 +53,10 @@ node scripts/ledger.mjs remove --agent Antigravity --request work/exact-entry.js
 
 ## 跨应用分发与协同规范
 
-### 1. 分发机制与权限
-- 本技能统一由个人技能仓库 `Tianhen666393/my-agent-skills` 维护，通过 CC Switch 或 Git 跨应用分发。
+### 1. 分发机制与防冲突铁律（CC Switch 独占运行时）
+- 本技能及所有个人共用技能统一由源码仓库 `C:\Users\tianhen\Documents\my-agent-skills\skills\`（远端 `Tianhen666393/my-agent-skills`）维护，经 `git push` 后由用户在 **CC Switch** 中点击更新或勾选分发至各 Agent。
+- **严禁手拷运行时目录**：修改或新建共用 Skill 时，**严禁直接修改或手动复制（`Copy-Item`）覆盖各 Agent 运行时目录**（如 `.gemini\config\skills\`、`.codex\skills\`、`.claude\skills\`），否则会破坏 CC Switch 内容指纹并触发“同名但内容不同拒绝覆盖”及“不在 CC Switch 管理中”报错。
+- **标准登记时序**：在 `my-agent-skills` 完成修改并 `git push` 后，应先提醒用户在 CC Switch 中完成同步分发，**待 CC Switch 分发落地后再运行 `ledger.mjs` 登记台账**；严禁为了提前凑齐“已同步生效”探针状态而私自向运行时目录手拷文件。
 - 各 Agent 统一遵循 `AGENTS.md` 全局规范按名称调用，不依赖私有绝对路径。
 
 ### 2. 写入与合并机制
