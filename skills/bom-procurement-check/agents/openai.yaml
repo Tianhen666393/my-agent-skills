@@ -1,0 +1,4 @@
+interface:
+  display_name: "元器件采购选型与核价填表"
+  short_description: "在确保品质底线前提下做淘宝与立创跨平台比价降本、全维度 SKU 核验及零格式改动采购表填写"
+  default_prompt: "使用 $bom-procurement-check 对当前元器件需求或采购表执行淘宝/立创跨平台比价、SKU 完整性核价与零格式改动填表"

@@ -1,0 +1,4 @@
+interface:
+  display_name: "个人 Skill 开发与维护规范"
+  short_description: "按本机标准骨架、省 Token 原则、脚本安全基线与 CC Switch 无冲突流程编写和维护 Skill"
+  default_prompt: "使用 $skill-dev-guide 编写或重构目标 Skill，确保符合本机目录配套、安全基线与 CC Switch 分发规范。"
