@@ -1,0 +1,4 @@
+interface:
+  display_name: "硬件架构调研与自主选型设计"
+  short_description: "负责画图前的 0→1 架构调研、多芯片方案 PK、Datasheet 逐脚核验及既有电路参数重算优化，定稿后交接给 KiCad 绘图。"
+  default_prompt: "使用 $hardware-arch-design 对我的硬件需求或已有电路进行调研选型、参数核算与方案评审。"

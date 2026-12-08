@@ -27,6 +27,7 @@ description: 基于 KiCad 10 官方原版与 Python 脚本的 Vibe Hardware 硬�
 ## 二、六阶段工程闭环与强制门禁
 
 ### 阶段 1：器件选型与 BOM 收敛（先算参数再画图）
+> 若项目尚处于 0→1 需求立项、多芯片方案 PK 或既有电路深度重构阶段，请先调用 `hardware-arch-design` 完成架构拍板与 Datasheet 约束核验，再进入本阶段绘图。
 1. 关键器件必须对照规格书核验极限参数：
    - 电源保护：自恢复保险丝 $I_{\text{hold}} / I_{\text{trip}}$ 须匹配实际负载与主机 USB 500 mA 限流；TVS 关断电压与 LDO 耐压核对；
    - 高速接口：USB 2.0 ESD 必须选低电容专用管（如 `USBLC6-2SC6`，~1 pF），严禁用 15 pF+ 普通低速 ESD 敷衍；串联匹配电阻按 MCU 官方推荐（如 STM32F103 用 `22 Ω`）；
