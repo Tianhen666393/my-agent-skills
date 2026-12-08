@@ -19,7 +19,7 @@ description: 基于 KiCad 10 官方原版与 Python 脚本的 Vibe Hardware 硬�
 - **Python 依赖**：使用 `uv` 管理原理图侧库（`kicad-sch-api`、`kicad-skip`、`kiutils`、`easyeda2kicad`）；PCB 侧直接调用 KiCad 自带 `python.exe` 驱动原生 `pcbnew`。
 - **封装库混搭黄金方案（默认执行）**：
   - **贴片电阻/电容（0201~2512）**：默认直接调用用户本机已注册的永久全局封装库 **`Allegro_Passives`**（`C:\Users\tianhen\Documents\KiCad_Personal_Libs\Allegro_Passives.pretty\`，如 `Allegro_Passives:C_0603_Allegro`、`Allegro_Passives:R_0603_Allegro`，源自 Cadence Allegro 原版几何与 STEP 3D 模型）。
-  - **本机永久自定义库 `LCSC_Personal`**：卧插 SMA（默认优先 `LCSC_Personal:SMA-KE-2`）、M3 星月定位孔等个人常用永久封装与板边对齐参数，**按需查阅 `references/personal-libs-index.md`**。
+  - **本机永久自定义库 `LCSC_Personal`**：卧插 SMA（默认优先 `LCSC_Personal:SMA-KE-2`）、M3 星月定位孔、**实验室4P2.54mm**（`LCSC_Personal:ZX-XH2.54-4PZZ`, `C7429634` 受/供电镜像线序）等个人常用永久封装与对齐规范，**按需查阅 `references/personal-libs-index.md`**。
   - **其余所有器件（IC、连接器、晶振、LDO、MOS、LED 等）**：优先通过已安装的 **`easyeda2kicad --full --lcsc_id=Cxxxxx`** 拉取嘉立创官方原版符号、原版封装（含嘉立创原味丝印）与 3D 模型，并归档至项目本地库。
   - **用户自定义 `.elibz2` 补充**：若用户额外提供 `.elibz2` 封装，运行 `scripts/elibz2_to_kicad_mod.py` 1:1 转为项目本地库。
 
