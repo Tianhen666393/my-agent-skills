@@ -20,6 +20,7 @@
 | **chat-to-tech-note** | [`skills/chat-to-tech-note`](skills/chat-to-tech-note) | 对话记录提纯结构化技术笔记：对多轮 AI 聊天导出记录去水提纯、清洗脏表格、联动同目录 PDF 数据手册核验截取 300 DPI 原图，并执行二次差集零丢失核查。 |
 | **skill-dev-guide** | [`skills/skill-dev-guide`](skills/skill-dev-guide) | 个人 Skill 开发与维护规范：统一约束目录骨架、`openai.yaml` 与索引配套、省 Token 渐进式披露、Windows/Python 脚本安全基线，以及 `my-agent-skills` + CC Switch 无冲突分发闭环。 |
 | **bom-procurement-check** | [`skills/bom-procurement-check`](skills/bom-procurement-check) | 电子元器件采购选型与核价填表：在确保品质底线前提下执行淘宝与立创跨平台比价降本、全维度 SKU 实机核验（规避 Windows `&skuId=` 截断）及复用母版零格式改动另存带日期采购表。 |
+| **kicad-vibe-hardware** | [`skills/kicad-vibe-hardware`](skills/kicad-vibe-hardware) | KiCad 10 Vibe Hardware 硬件自动化设计规范：覆盖 BOM 选型收敛、高可读性纯文本原理图、ERC/自短路/网表 diff 确定性门禁、独立盲审、立创 `.elibz2` 封装 1:1 转换及嘉立创 4 层板工程级几何坐标 PCB 布局布线。 |
 
 ---
 

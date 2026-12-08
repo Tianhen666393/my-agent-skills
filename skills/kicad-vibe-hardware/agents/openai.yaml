@@ -1,0 +1,4 @@
+interface:
+  display_name: "KiCad Vibe Hardware 硬件自动化设计"
+  short_description: "用脚本与确定性门禁驱动 KiCad 10 完成 BOM 选型、高可读性原理图、盲审及工程级 4 层 PCB 布局布线。"
+  default_prompt: "使用 $kicad-vibe-hardware 按工程化闭环设计或审查 KiCad 原理图与 PCB。"
