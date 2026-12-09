@@ -49,10 +49,20 @@ cmd /c "lceda-pro invoke --session <SESSION_ID> --code-file <SKILL_DIR>/scripts/
 
 ## 4. 场景 B：直接在嘉立创 EDA 中绘制或修改原理图 / PCB
 
-1. **选型优先用立创原厂库**：通过 `eda.lib_Device.getByLcscIds(['C...'])` 或 `searchByProperties({ supplierId: 'C...' })` 直接放置带完整符号、封装与 3D 模型的立创原厂器件，彻底避免跨软件转换损耗。
-2. **修改前先读现网**：修改设计规则前必须先 `getCurrentRuleConfiguration()` 取全量对象并仅改目标字段再 `overwriteCurrentRuleConfiguration()`，严禁构造残缺配置覆写导致其他规则丢失。
-3. **修改后强制双验收**：任何原理图/PCB 修改结束后，必须执行 `rebuildAllCopperRegions()`（若动了布线/泪滴/规则）并跑 `sch_Drc.check` / `pcb_Drc.checkDetailed`，实事求是汇报精确的 `totalCount` 与剩余条目。
-4. **不替用户盲目覆盖保存**：重大批量修改后保留编辑器现场供用户目视复核，由用户确认后按 `Ctrl+S` 保存（或经用户明确授权再调用保存 API）。
+0. **适用规模与黄金流水线分工**：本技能最擅长**接管已有嘉立创工程做精准增量修改、规则/DRC 修复、KiCad 导入自愈以及中小规模（数十颗器件内）原生绘制**；若为百颗器件以上的多层复杂板从零全自动生成，优先采用 **`kicad-vibe-hardware`（离线精确坐标 + 确定性 Courtyard/网表/DRC 门禁）→ 导入嘉立创 → 执行 `scripts/fix_kicad_import.js` 一键自愈** 的组合流水线，严禁在未做逐器件封装包围盒与防串线校验前用启发式脚本盲生成百颗级原生板。
+1. **复用通用硬件工程底线**：立项选型、Datasheet 约束、个人库规范（如实验室 4P 2.54 mm `C7429634` 受电/供电镜像引脚）、嘉立创 4 层工艺与 `PCB_工艺与叠层参数表.md` 必交付文档等通用规范，直接沿用 `kicad-vibe-hardware`（及其 `references/personal-libs-index.md`），无需重复造轮子。
+2. **选型优先用立创原厂库**：通过 `eda.lib_Device.getByLcscIds(['C...'])` 或 `searchByProperties({ supplierId: 'C...' })` 直接放置带完整符号、封装与 3D 模型的立创原厂器件，并在放置前通过 `getAllPinsByPrimitiveId` 实测核对多脚/极性器件的真实引脚编号（绝不凭记忆套用 KiCad 编号）。
+3. **原理图可读性铁律（严禁全标签敷衍与超图框）**：
+   - 绘制前必须先将图框切换为 **A3 / A2**（确保全部图元严格落在图框内部，零 `网络图元超出图框外` 警告）；
+   - 同功能区内的串联通路与局部并联阻容必须使用**物理导线直连**，仅在跨功能区总线上使用网络标签，严禁每个引脚都只拉短线挂标签；
+   - 悬空未连接引脚（NC）必须正确处理，避免产生单端网络警告。
+4. **PCB 布局与布线硬红线（严禁盲抄坐标与走直角）**：
+   - **先校朝向再落位**：立创原厂封装与 KiCad 封装的原点位置和 0° 默认朝向常有差异，布局前必须读取封装焊盘/外框真实包围盒校准旋转角，确保板边接口朝外、零封装碰撞；
+   - **强制 45° 倒角布线**：所有拐弯一律采用 45° 倒角过渡，严禁走 90° 直角 L 形线；跨层绕线必须先检查目标层焊盘与既有线段净空；
+   - **覆铜必须用显式闭合多边形**：严禁依赖 `'R'` 矩形简写以防 Y 轴方向铺到板框外部。
+5. **修改前先读现网、修改后强制双验收**：
+   - 修改设计规则前必须先 `getCurrentRuleConfiguration()` 取全量对象并仅改目标字段再 `overwriteCurrentRuleConfiguration()`；
+   - 任何修改结束后必须执行 `rebuildAllCopperRegions()` 并跑 `sch_Drc.check` / `pcb_Drc.checkDetailed`，实事求是汇报精确的错误与警告数；重大改动保留现场供用户目视复核。
 
 ## 5. 按需加载参考
 
