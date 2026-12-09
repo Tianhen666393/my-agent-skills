@@ -99,3 +99,4 @@ description: 基于 KiCad 10 官方原版与 Python 脚本的 Vibe Hardware 硬�
 - **文件清理**：严禁物理删除非临时文件；旧版清理或备份严格遵循 `file-backup-cleanup` 技能规范。
 - **实事求是汇报**：汇报必须附带实测 `ERC / DRC / Unconnected` 精确数字与可点击文件路径，未归零项如实列出，严禁虚报“完美通过”。
 - **位号连续性要求**：原理图删改定稿、导出网表进 PCB 前，必须刷新重排位号消除空号（如 `R1..Rn`、`C1..Cn`、`LED1..LEDn`、`U1..Un` 连续无断层）；若在 PCB 布局定稿后做地理重新标注（Geographical Re-annotation），必须同步反标回原理图与 BOM，严禁单边修改导致网表失配。
+- **导入嘉立创 EDA 协同**：当用户需要将 KiCad 工程导入嘉立创 EDA 专业版继续微调，或修复导入后的过孔规则/缺封装/网表报错时，按需转交或联动调用 `lceda-pro-vibe-hardware` Skill。

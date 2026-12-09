@@ -1,0 +1,4 @@
+interface:
+  display_name: "嘉立创EDA专业版AI驱动与修复"
+  short_description: "通过官方 lceda-pro CLI/MCP 连接嘉立创 EDA 专业版，绘制修改原理图与 PCB，并一键修复 KiCad 导入报错"
+  default_prompt: "使用 $lceda-pro-vibe-hardware 连接当前打开的嘉立创 EDA 专业版窗口，执行设计修改或一键修复 KiCad 导入报错"
