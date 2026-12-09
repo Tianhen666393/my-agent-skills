@@ -124,7 +124,77 @@ def check_schematic(sch_path: Path) -> int:
         for led in leds:
             print(f"  {led}: K(1)={pin_map.get(f'{led}.1', '<NC>'):22s} | A(2)={pin_map.get(f'{led}.2', '<NC>')}")
 
-    return 0 if (len(errs) == 0 and len(shorted) == 0) else 2
+    # 4. 原理图视觉与几何穿体静态巡检（竖排压字检测 + 2脚器件导线穿体检测）
+    sch_txt = sch_path.read_text(encoding="utf-8", errors="ignore")
+    vert_texts: list[tuple[str, str, float, float]] = []
+    two_pin_bodies: list[tuple[str, float, float, float]] = []
+    for m in re.finditer(r'\n[ \t]+\(symbol\s*\n[ \t]+\(lib_id "([^"]+)"\)', sch_txt):
+        start = m.start()
+        depth = 0
+        end = start + 1
+        for i in range(start + 1, len(sch_txt)):
+            if sch_txt[i] == "(":
+                depth += 1
+            elif sch_txt[i] == ")":
+                depth -= 1
+                if depth == 0:
+                    end = i + 1
+                    break
+        blk = sch_txt[start:end]
+        at_m = re.search(r"\(at\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\)", blk)
+        ref_m = re.search(r'\(property\s+"Reference"\s+"([^"]+)"', blk)
+        if not (at_m and ref_m):
+            continue
+        cx, cy, rot = float(at_m.group(1)), float(at_m.group(2)), float(at_m.group(3))
+        ref = ref_m.group(1)
+        if ref.startswith("#"):
+            continue
+        if re.match(r"^(R|C|L|FB|F|D|LED)\d+$", ref):
+            two_pin_bodies.append((ref, cx, cy, rot))
+        for pname in ("Reference", "Value"):
+            pm = re.search(
+                rf'\(property\s+"{pname}"\s+"[^"]*"\s*\n\s*\(at\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\)',
+                blk,
+            )
+            if pm:
+                pang = float(pm.group(3))
+                # KiCad 10 中属性角与符号旋转角叠加；(rot + pang) % 180 != 0 时文字在画布上呈竖排
+                world_ang = round((rot + pang) % 180.0, 1)
+                if world_ang not in (0.0, 180.0):
+                    vert_texts.append((ref, pname, rot, pang))
+
+    wire_crossings: list[tuple[str, tuple[float, float], tuple[float, float]]] = []
+    wires = [
+        (float(wm.group(1)), float(wm.group(2)), float(wm.group(3)), float(wm.group(4)))
+        for wm in re.finditer(
+            r"\(wire\s*\n?\s*\(pts\s*\n?\s*\(xy\s+([-\d.]+)\s+([-\d.]+)\)\s*\(xy\s+([-\d.]+)\s+([-\d.]+)\)",
+            sch_txt,
+        )
+    ]
+    for ref, cx, cy, rot in two_pin_bodies:
+        for x1, y1, x2, y2 in wires:
+            if abs(y1 - y2) < 0.05 and abs(y1 - cy) < 0.5:
+                if min(x1, x2) < cx - 0.8 and max(x1, x2) > cx + 0.8:
+                    wire_crossings.append((ref, (x1, y1), (x2, y2)))
+            elif abs(x1 - x2) < 0.05 and abs(x1 - cx) < 0.5:
+                if min(y1, y2) < cy - 0.8 and max(y1, y2) > cy + 0.8:
+                    wire_crossings.append((ref, (x1, y1), (x2, y2)))
+
+    print("\n=== 4. 原理图视觉与几何穿体静态巡检 ===")
+    if vert_texts:
+        print(f"  [WARN] 发现 {len(vert_texts)} 处竖排文字（可能压本体，建议水平化）:")
+        for ref, pname, rot, pang in vert_texts[:12]:
+            print(f"    - {ref}.{pname} (symbol_rot={rot:.0f}°, prop_angle={pang:.0f}°)")
+    else:
+        print("  [PASS] 0 处竖排文字")
+    if wire_crossings:
+        print(f"  [FAIL] 发现 {len(wire_crossings)} 处导线穿体经过 2 脚器件中心:")
+        for ref, p1, p2 in wire_crossings[:12]:
+            print(f"    - {ref} 被导线 {p1} -> {p2} 穿体")
+    else:
+        print("  [PASS] 0 处导线穿体")
+
+    return 0 if (len(errs) == 0 and len(shorted) == 0 and len(wire_crossings) == 0) else 2
 
 
 def scan_pcb_trace_angles(pcb_path: Path) -> list[tuple[str, str, float, float, float]]:

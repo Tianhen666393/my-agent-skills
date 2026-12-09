@@ -28,9 +28,9 @@
 - **现象**：`Transistor_BJT:S8050` 继承自 `Q_NPN_EBC`（TO-92 直插，`1=E, 2=B, 3=C`），若直接配 `SOT-23` 封装会导致 B/E 接反。
 - **修复**：SOT-23 贴片 `S8050` 必须使用 **`Transistor_BJT:Q_NPN_BEC`**（`1=B, 2=E, 3=C`），并将 Value 设为 `S8050`。
 
-### 坑 5：中小器件 `Reference / Value` 压在符号本体上
-- **现象**：`kicad-sch-api` 旋转阻容/二极管/LDO 后，默认文字坐标仍留在元件中心或引脚上。
-- **修复**：保存前遍历实例 `(symbol (lib_id ...))`，按元件朝向统一将 `Reference / Value` 偏移至外侧并设为 `angle=0` 水平显示。
+### 坑 5：中小器件 `Reference / Value` 压在符号本体上或旋转 90° 后竖排
+- **现象**：`kicad-sch-api` 旋转阻容/电感/磁珠/LED 后，默认文字留在元件中心；且在 KiCad 10 中，实例化属性 `(at x y angle)` 的角度会与器件自身旋转角**叠加**——若给 `rotation=90°` 器件写 `angle=0`，文字反而会在画布上呈 **90° 竖排压住本体**！
+- **修复**：保存前遍历实例化 `(symbol (lib_id ...))`，按元件朝向统一将 `Reference / Value` 偏移至外侧；对于 `rotation=90°` 水平放置的器件，属性角必须设为 **`90`**（`90° + 90° = 180° → 0°` 水平显示），并用 `kicad_gate_check.py sch` 第 4 项自动巡检 0 竖排文字与 0 导线穿体。
 
 ---
 

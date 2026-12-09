@@ -47,14 +47,15 @@ description: 基于 KiCad 10 官方原版与 Python 脚本的 Vibe Hardware 硬�
    - 所有中小器件 `Reference / Value` 统一外移至器件本体外侧并水平显示，**杜绝文字压器件与导线**；
    - 针对 `kicad-sch-api 0.5.6` + KiCad 10 的已知兼容坑（文件头版本、`Crystal_GND24` `private` 属性），按 `references/kicad10-pitfalls.md` 自动后处理。
 
-### 阶段 3：确定性原理图门禁 + 视觉复查 + 独立盲审
-每次修改原理图后，**强制执行三道检查**：
+### 阶段 3：确定性原理图门禁 + 视觉复查 + 独立子代理盲审
+每次生成或修改原理图后，**强制执行三道检查**（未清零前严禁进入 PCB 阶段）：
 1. 运行 `uv run python <skill>/scripts/kicad_gate_check.py sch <xxx.kicad_sch>`：
    - `kicad-cli sch erc` 必须 **0 Errors**；
    - **2 脚器件自短路断言**必须 100% `[PASS]`（防止导线穿体短接电阻/LED）；
-   - **LED 极性检查**（`1=K 阴极, 2=A 阳极`）与网表 Diff 逐引脚核对。
-2. 用 `kicad-cli sch export pdf` 导出 PDF 并用多模态视觉亲眼核查文字重叠、出界与走线美观度。
-3. **独立盲审**：派独立审图子代理，**仅提供 `.net` 网表 + `BOM_选型说明.md` + 原理图 PDF，不提供设计者结论**，按 `blocker / fix-before-order / verify-first-board / rev B / info` 五档输出评审结果；`blocker` 必清零。
+   - **LED 极性检查**（`1=K 阴极, 2=A 阳极`）与网表 Diff 逐引脚核对；
+   - **视觉与几何穿体静态巡检**必须 **0 导线穿体、0 竖排压字**（自动校验 KiCad 10 旋转叠加角 `(rot + prop_angle) % 180 == 0`）。
+2. 用 `kicad-cli sch export pdf` 导出 PDF，亲眼核查各功能区文字重叠、出界与走线美观度。
+3. **独立子代理盲审（电气 + 版面双重审查）**：每次原理图定稿前**强制派发独立审图子代理**，**仅提供 `.net` 网表 + `BOM_选型说明.md` + `datasheet_constraints.md` + 原理图 PDF，不提供设计者结论**，同时审查电气连接（极性、短接、倒灌、漏接）与版面可读性（位号压元件、连线穿体、标题栏遮挡），按 `blocker / fix-before-order / verify-first-board / rev B / info` 五档输出评审结果；`blocker` 必清零。
 
 ### 阶段 4：工程级 PCB 布局（严格行列对齐，绝不歪斜）
 1. **先定机械与叠层规则**：按 `references/jlcpcb-stackup-rules.md` 写入 `.kicad_pro` 与板级规则（4 层优先 `JLC04161H-3313`：L1 信号/高速、L2 完整无分割 GND、L3 电源、L4 辅地/低速；过孔统一对齐嘉立创 `0.61 / 0.305 mm`）。
