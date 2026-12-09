@@ -84,11 +84,12 @@ description: 基于 KiCad 10 官方原版与 Python 脚本的 Vibe Hardware 硬�
    - 沿四边距板边 **`1.0 mm`** 自动阵列打一圈 `GND` 围栏缝合过孔（自动避让定位孔、板边连接器及所有走线/焊盘）。
 4. **清零断头残桩**：全板强制 **0 `track_dangling`**、**0 `via_dangling`**。
 
-### 阶段 6：PCB DRC 终审 + 3D 视觉验收
+### 阶段 6：PCB DRC 终审 + 3D 视觉验收 + 制造工艺参数表交付
 1. 运行 `uv run python <skill>/scripts/kicad_gate_check.py pcb <xxx.kicad_pcb>`：
    - 达标底线：**0 电气 DRC Error**（`0 shorting`、`0 clearance`、`0 tracks_crossing`、`0 solder_mask_bridge`、`0 courtyards_overlap`）、**0 Unconnected**、**0 `track_dangling`**、**0 `via_dangling`**；
    - 自动附带三项几何与工艺巡检：**全板跨线段全局 `< 120°` 锐角/直角扫描**、**盘中孔（Via-in-Pad）扫描**、**全板 GND 贴片焊盘就近地孔覆盖率扫描**。
 2. 调用 `kicad-cli pcb render --side top/bottom` 导出正反面高清 3D 渲染图与 2D 走线放大图，亲眼检查：阻容是否齐整、差分线是否平行、过孔是否压丝印、接口与丝印方向（如 TX/RX、防倒灌提醒）是否清晰无误。
+3. **强制交付《`PCB_工艺与叠层参数表.md`》**：每次 PCB 绘制完成后，必须在项目目录内输出一份结构化的 `PCB_工艺与叠层参数表.md`，明确列出该板实际使用的**板厚与外形、嘉立创免费叠层型号（如 `JLC04161H-3313` 及各层铜厚/用途）、各类走线宽度、过孔外径/钻孔/盖油策略、铺铜与安全间距（最小线距/铺铜距/板边距/阻焊扩展）、定位孔接地属性及嘉立创下单核对清单**，确保导入嘉立创 EDA 或板厂下单时规则 100% 一致。
 
 ---
 
