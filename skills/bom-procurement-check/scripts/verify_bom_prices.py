@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import random
 import re
 import subprocess
 import sys
@@ -124,13 +125,22 @@ def inspect_taobao(session: str, url: str, wait_sec: float) -> dict[str, Any]:
         "   .filter(x => x && x.length < 60 && !ignore.has(x));"
         " const ship = (t.match(/快递[：:]\\s*[^\\s]+|免运费|包邮/) || [''])[0];"
         " const offShelf = /下架|不存在|已售罄|暂无库存/.test(t.slice(0, 600));"
-        " return {title: document.title.slice(0, 50), prices: prices.slice(0, 3), ship, offShelf, sel: [...new Set(sel)].slice(0, 8)};"
+        " const riskControl = /滑块|人机验证|访问受限|安全校验|请完成验证|punish/i.test(document.title + ' ' + t.slice(0, 600)) || /punish|sec\\.taobao/i.test(location.href);"
+        " return {title: document.title.slice(0, 50), prices: prices.slice(0, 3), ship, offShelf, riskControl, sel: [...new Set(sel)].slice(0, 8)};"
         "})()"
     )
     res = run_opencli(["browser", "eval", "--session", session, js])
     if not res.get("ok"):
         return {"status": "eval_error", "error": res.get("error")}
     data = res.get("data") or {}
+    if data.get("riskControl"):
+        return {
+            "status": "risk_control",
+            "live_prices": [],
+            "selected_skus": [],
+            "shipping": "",
+            "page_title": data.get("title", ""),
+        }
     return {
         "status": "off_shelf" if data.get("offShelf") else "ok",
         "live_prices": data.get("prices", []),
@@ -185,9 +195,15 @@ def main() -> int:
     parser.add_argument("excel", type=Path, help="待核对的 Excel 采购表路径")
     parser.add_argument("--sheet", default=None, help="工作表名称（默认活动表）")
     parser.add_argument("--session", default="bom_verify", help="OpenCLI 浏览器会话名")
-    parser.add_argument("--wait", type=float, default=3.5, help="单页跳转后等待秒数（默认 3.5）")
+    parser.add_argument("--window", default="foreground", choices=("foreground", "background"), help="浏览器窗口模式（默认 foreground 防风控）")
+    parser.add_argument("--min-wait", type=float, default=8.0, help="淘宝单页随机最小等待秒数（默认 8.0）")
+    parser.add_argument("--max-wait", type=float, default=15.0, help="淘宝单页随机最大等待秒数（默认 15.0）")
+    parser.add_argument("--lcsc-wait", type=float, default=3.0, help="立创单页等待秒数（默认 3.0）")
     parser.add_argument("--json", action="store_true", dest="as_json", help="输出 JSON 格式")
     args = parser.parse_args()
+
+    if args.max_wait < args.min_wait:
+        args.max_wait = args.min_wait
 
     if not args.excel.exists():
         print(f"错误：找不到采购表文件 {args.excel}", file=sys.stderr)
@@ -198,14 +214,15 @@ def main() -> int:
         print("未在采购表中读取到有效采购行。")
         return 0
 
-    # 用无 `&` 参数的入口页建立单会话，供后续 Base64 跳转复用
-    open_res = run_opencli(["browser", "open", "https://www.taobao.com", "--session", args.session, "--window", "background"], timeout=40)
+    # 用无 `&` 参数的入口页建立前台单会话，供后续 Base64 跳转复用
+    open_res = run_opencli(["browser", "open", "https://www.taobao.com", "--session", args.session, "--window", args.window], timeout=40)
     if not open_res.get("ok"):
         print(f"错误：无法启动 OpenCLI 浏览器会话：{open_res.get('error')}", file=sys.stderr)
         return 1
-    time.sleep(1.5)
+    time.sleep(2.0)
 
     results: list[dict[str, Any]] = []
+    risk_triggered = False
     try:
         for item in rows:
             url = item["url"]
@@ -213,9 +230,16 @@ def main() -> int:
             if not url:
                 check = {"status": "no_url"}
             elif platform == "taobao":
-                check = inspect_taobao(args.session, url, args.wait)
+                if risk_triggered:
+                    check = {"status": "skipped_after_risk_control"}
+                else:
+                    wait_sec = random.uniform(args.min_wait, args.max_wait)
+                    check = inspect_taobao(args.session, url, wait_sec)
+                    if check.get("status") == "risk_control":
+                        risk_triggered = True
+                        print("【风控熔断】检测到淘宝验证/风控页面，已立即停止后续淘宝链接核验。请在前台 Edge 窗口手动完成验证后再继续。", file=sys.stderr)
             elif platform == "lcsc":
-                check = inspect_lcsc(args.session, url, args.wait)
+                check = inspect_lcsc(args.session, url, args.lcsc_wait)
             else:
                 check = {"status": "unsupported_platform"}
 
@@ -227,8 +251,9 @@ def main() -> int:
 
             results.append({**item, "platform": platform, "diff_note": diff_note, "check": check})
     finally:
-        # 无论中途是否报错，都释放浏览器标签页租约
-        run_opencli(["browser", "close", "--session", args.session])
+        # 触发风控时保留前台窗口供用户手动验证，正常结束时释放浏览器标签页租约
+        if not risk_triggered:
+            run_opencli(["browser", "close", "--session", args.session])
 
     if args.as_json:
         print(json.dumps(results, ensure_ascii=False, indent=2))
