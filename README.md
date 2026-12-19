@@ -23,6 +23,7 @@
 | **kicad-vibe-hardware** | [`skills/kicad-vibe-hardware`](skills/kicad-vibe-hardware) | KiCad 10 Vibe Hardware 硬件自动化设计规范：覆盖 BOM 选型收敛、高可读性纯文本原理图、ERC/自短路/网表 diff 确定性门禁、独立盲审、立创 `.elibz2` 封装 1:1 转换及嘉立创 4 层板工程级几何坐标 PCB 布局布线。 |
 | **lceda-pro-vibe-hardware** | [`skills/lceda-pro-vibe-hardware`](skills/lceda-pro-vibe-hardware) | 嘉立创 EDA 专业版（≥ V4.1.70）官方原生 CLI (`lceda-pro`) 与 MCP 自动化设计规范：支持实时接管桌面窗口、动态查询 `eda.*` API 绘制/修改原理图与 PCB，并内置一键修复 KiCad 导入报错脚本（过孔内外径写反、原理图缺封装、清理 `PWR_FLAG`、重建覆铜与双端 DRC 验收）。 |
 | **hardware-arch-design** | [`skills/hardware-arch-design`](skills/hardware-arch-design) | 硬件系统架构调研与自主选型设计：支持 0→1 全新立项、半成品除错补全与既有电路参数重算优化三大入口，覆盖多芯片方案 PK、Datasheet 逐脚硬核验与方案拍板交接。 |
+| **excel-template-fill** | [`skills/excel-template-fill`](skills/excel-template-fill) | Excel 样表原格式保护规范：参照已有 `.xlsx`/`.xls` 样表填写或派生对比表时，强制直接复用母版、仅改值与超链接，并执行写后样式与布局 0 差异校验。 |
 
 ---
 

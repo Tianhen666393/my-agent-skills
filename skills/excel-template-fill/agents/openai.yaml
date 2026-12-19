@@ -1,0 +1,4 @@
+interface:
+  display_name: "Excel 样表零格式改动填写"
+  short_description: "参照已有 Excel 样表填写、新增或派生对比表时，强制复用母版并保持零格式改动与写后 0 差异校验"
+  default_prompt: "使用 $excel-template-fill 参照提供的 Excel 样表填写或生成目标表格，严格保持原表格式零改动并完成写后校验。"
