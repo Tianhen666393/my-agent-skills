@@ -85,6 +85,7 @@ description: 基于 KiCad 10 官方原版与 Python 脚本的 Vibe Hardware 硬�
    - `In1.Cu` 整板主 GND；`In2.Cu` 内部 `+3V3` 主电源按 20H 原则距板边内缩 `1.8 mm`，外圈保留 `1.4 mm` 边框 GND 包地环；
    - 沿四边距板边 **`1.0 mm`** 自动阵列打一圈 `GND` 围栏缝合过孔（自动避让定位孔、板边连接器及所有走线/焊盘）。
 4. **清零断头残桩**：全板强制 **0 `track_dangling`**、**0 `via_dangling`**。
+5. **丝印与排针带框引脚规范**：若用户未另行指定，外加丝印默认与位号同尺寸（字高 `45 mil` / 线宽 `6 mil`）；排针/接口引脚丝印须用与排针原外框等宽的丝印框包裹、一格一字严格居中、相邻同电气网络合并共框，并直接写入排针封装本体（移动器件时不散乱）。
 
 ### 阶段 6：PCB DRC 终审 + 3D 视觉验收 + 制造工艺参数表交付
 1. 运行 `uv run python <skill>/scripts/kicad_gate_check.py pcb <xxx.kicad_pcb>`：
