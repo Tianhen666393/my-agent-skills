@@ -649,6 +649,96 @@ async function lintPcb(docInfo) {
     );
   }
 
+  // 8. 进阶走线与布局工程质检（5 条实战防复发确定性规则）
+  // 8a. redundant_via_near_th：非地/非主电源过孔紧贴同网插件通孔（<= 100 mil）
+  const thPads = pads.filter(p => p.isThrough && p.net && !GND_NET_RE.test(p.net));
+  for (const v of viaList) {
+    if (!v.net || GND_NET_RE.test(v.net)) continue;
+    for (const tp of thPads) {
+      if (tp.net !== v.net) continue;
+      const d = Math.hypot(v.x - tp.x, v.y - tp.y);
+      if (d > 2 && d <= 100) {
+        addFinding(findings, 'warning', 'redundant_via_near_th', `过孔 ${v.pid} (${v.net}) 紧邻同网插件通孔 ${tp.label} 仅 ${d.toFixed(1)} mil (${(d / 39.37).toFixed(2)} mm)，插件通孔本身可换层，疑似多余过孔`, { viaId: v.pid, pad: tp.label, net: v.net });
+        break;
+      }
+    }
+  }
+
+  // 8b. via_bypass_loop：同网走线段中段（非端点折弯）紧贴绕过过孔（圆心距 2.5 ~ 18 mil）
+  for (const seg of copperLines) {
+    if (!seg.net || GND_NET_RE.test(seg.net)) continue;
+    const vx = seg.x2 - seg.x1, vy = seg.y2 - seg.y1, l2 = vx * vx + vy * vy;
+    if (l2 < 100) continue; // 忽略 < 10 mil 短段
+    for (const v of viaList) {
+      if (v.net !== seg.net) continue;
+      const t = ((v.x - seg.x1) * vx + (v.y - seg.y1) * vy) / l2;
+      // 仅当过孔严格投影在走线段中段 (0.12 < t < 0.88) 时才判绕孔，避免误报正常的 45° 进孔前导段
+      if (t <= 0.12 || t >= 0.88) continue;
+      const dSeg = Math.hypot(v.x - (seg.x1 + t * vx), v.y - (seg.y1 + t * vy));
+      if (dSeg >= 2.5 && dSeg <= 18) {
+        addFinding(findings, 'warning', 'via_bypass_loop', `L${seg.layer} 网络 ${seg.net} 走线 ${seg.pid} 中段距同网过孔 @(${v.x.toFixed(1)}, ${v.y.toFixed(1)} mil) 仅 ${dSeg.toFixed(1)} mil，疑似绕孔小圈，应直接穿过过孔中心`, { pid: seg.pid, viaId: v.pid, net: seg.net, layer: seg.layer });
+        break;
+      }
+    }
+  }
+
+  // 8c. pad_exit_micro_jog：贴片/通孔焊盘出口短折微步（<= 8 mil）或焊盘铜皮内部起拐
+  for (const seg of copperLines) {
+    if (!seg.net || GND_NET_RE.test(seg.net)) continue;
+    const segLen = Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1);
+    if (segLen < 0.8 || segLen > 8.0) continue;
+    for (const pad of pads) {
+      if (pad.net !== seg.net) continue;
+      if (!pad.isThrough && pad.layer !== seg.layer) continue;
+      const d1 = Math.hypot(seg.x1 - pad.x, seg.y1 - pad.y);
+      const d2 = Math.hypot(seg.x2 - pad.x, seg.y2 - pad.y);
+      if (Math.min(d1, d2) <= Math.max(pad.hx, pad.hy) + 18) {
+        addFinding(findings, 'warning', 'pad_exit_micro_jog', `L${seg.layer} 焊盘 ${pad.label} (${seg.net}) 出口存在 ${segLen.toFixed(1)} mil 短折微步 (${seg.pid})，建议按焊盘真实中心直出消除扭腰`, { pid: seg.pid, pad: pad.label, net: seg.net, layer: seg.layer });
+        break;
+      }
+    }
+  }
+
+  // 8d. mixed_bus_widths：同一总线组（如 ADC_D0~D15、EXT_IO0~9）混用多种线宽（忽略 <= 25 mil 短颈段）
+  const busWidths = new Map();
+  for (const seg of copperLines) {
+    if (!seg.net || GND_NET_RE.test(seg.net) || PWR_NET_RE.test(seg.net)) continue;
+    if (Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1) <= 25) continue;
+    const m = seg.net.match(/^([A-Za-z_]+)\d+([A-Za-z0-9_]*)$/);
+    if (!m) continue;
+    const busKey = `${m[1]}*${m[2]}`;
+    if (!busWidths.has(busKey)) busWidths.set(busKey, { nets: new Set(), widths: new Set() });
+    const entry = busWidths.get(busKey);
+    entry.nets.add(seg.net);
+    const wVal = Number(seg.w ?? seg.width ?? seg.lineWidth ?? 0);
+    if (wVal > 0) entry.widths.add(Number(wVal.toFixed(1)));
+  }
+  for (const [busKey, entry] of busWidths.entries()) {
+    if (entry.nets.size >= 3 && entry.widths.size > 1) {
+      const ws = Array.from(entry.widths).sort((a, b) => a - b).join(' / ');
+      addFinding(findings, 'warning', 'mixed_bus_widths', `总线组 '${busKey}' (${entry.nets.size} 条网) 混用多种线宽 (${ws} mil)，同类普通信号建议统一线宽`, { bus: busKey, widths: ws });
+    }
+  }
+
+  // 8e. mounting_hole_grid：定位孔（MH*）正交中心距核对 10.0 mm (1 cm) 整数倍
+  const allStandalonePads = (await safeCall(() => eda.pcb_PrimitivePad.getAll(), [], limitations, 'pcb_PrimitivePad.getAll')) || [];
+  const mhPads = allStandalonePads
+    .filter(p => /^MH\d*$/i.test(String(p.getState_PadNumber?.() || '')))
+    .map(p => ({ num: String(p.getState_PadNumber()), x: Number(p.getState_X()), y: Number(p.getState_Y()) }));
+  for (let i = 0; i < mhPads.length; i++) {
+    for (let j = i + 1; j < mhPads.length; j++) {
+      const dx = Math.abs(mhPads[i].x - mhPads[j].x);
+      const dy = Math.abs(mhPads[i].y - mhPads[j].y);
+      if (dx < 8 || dy < 8) {
+        const distMm = Math.hypot(dx, dy) / 39.37007874;
+        const rem = Math.abs(distMm - Math.round(distMm / 10) * 10);
+        if (rem > 0.25) {
+          addFinding(findings, 'info', 'mounting_hole_grid', `定位孔 ${mhPads[i].num} 与 ${mhPads[j].num} 中心距为 ${distMm.toFixed(2)} mm，非实验室 10.0 mm (1 cm) 整倍距，请确认是否受结构限制豁免`, { mh1: mhPads[i].num, mh2: mhPads[j].num, distMm: Number(distMm.toFixed(2)) });
+        }
+      }
+    }
+  }
+
   return buildResult('pcb', docInfo, {
     components: comps.length,
     pads: pads.length,

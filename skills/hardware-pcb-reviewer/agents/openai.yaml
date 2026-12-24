@@ -1,0 +1,4 @@
+interface:
+  display_name: "硬件 PCB 独立审板专家"
+  short_description: "只读审板与五档报告：联动 DRC、lceda_lint/kicad_gate_check 确定性机检与正反例图多模态盲审。"
+  default_prompt: "使用 $hardware-pcb-reviewer 对当前原理图/PCB 执行只读审板（机检 + 看图盲审），并按五档分级输出带坐标与网络锚定的审板报告。"
