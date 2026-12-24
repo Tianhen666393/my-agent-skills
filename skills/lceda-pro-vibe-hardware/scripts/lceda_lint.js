@@ -401,7 +401,8 @@ async function lintPcb(docInfo) {
     const y2 = Number(ln.getState_EndY());
     const len = Math.hypot(x2 - x1, y2 - y1);
     if (len < 0.05) continue;
-    copperLines.push({ pid, layer, net, x1, y1, x2, y2, len });
+    const lineWidth = Number(ln.getState_LineWidth?.() || 0);
+    copperLines.push({ pid, layer, net, x1, y1, x2, y2, len, lineWidth });
 
     // 非 0/45/90/135° 任意角度斜线检查（容忍 2° 浮点/短线误差）
     if (len >= 5.0) {
