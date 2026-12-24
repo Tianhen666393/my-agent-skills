@@ -51,4 +51,28 @@
   3. 4 层板 `F.Cu` / `B.Cu` 铺设 GND 铜皮时，必须开启 `pcbnew.ISLAND_REMOVAL_MODE_ALWAYS` 自动清除孤立死铜，并按叠层设置 `≥ 3H` 避让间距（`3313` 取 0.30 mm），防止残留无回流的悬空孤岛铜皮。
 
 ### 坑 9：KiCad 9/10 官方 IPC API（`kicad-python`）边界
-- KiCad 9/10 的 IPC API 仅支持运行中的 **PCB 编辑器**，尚不支持原理图编辑器与无头模式；无头脚本化批处理仍以 `kicad-sch-api`（原理图）+ KiCad 自带 `python.exe` `pcbnew`（PCB）+ `kicad-cli`（ERC/DRC/渲染/导出）为最稳主力栈。
+- KiCad 9/10 的 IPC API 仅支持运行中的 **PCB 编辑器**，尚不支持原理图编辑器与无头模式；无头脚本化批处理仍以 `kicad-sch-api`（原理图）+ KiCad 自带 `python.exe` `pcbnew`（PCB）+ `kicad-cli`（ERC/DRC/渲染/导出）为最稳主力栈（待 KiCad 11 正式版补齐原理图与规则 IPC API 后再按需演进）。
+
+---
+
+## 3. 文件格式、库表与人机协同 4 条隐蔽硬坑
+
+### 坑 10：磁盘名称 `{...}` 转义导致符号/封装比对误判缺失
+- **现象**：含 `/`、`"`、`:` 等字符的符号名或 `lib_id`（如 `SMD1812P050TF/30`）在 `.kicad_sym` / `.kicad_sch` 磁盘原文中会被 KiCad 写成 `{slash}`（`SMD1812P050TF{slash}30`），脚本做原始字符串比对时会误判“器件缺失”。
+- **修复**：比对名称前统一做 `{slash}`→`/`、`{colon}`→`:`、`{dblquote}`→`"` 等反转义归一化，写回磁盘时恢复转义形式以保持 KiCad 零 diff。
+
+### 坑 11：原理图属性 `(at x y angle)` 是页面绝对坐标，非相对符号原点
+- **现象**：脚本直接平移 `(symbol (at x y))` 但未平移其内部各 `(property ... (at ...))`，导致上百个位号和阻容值残留在旧坐标满图飘飞；相反，实例化 `(pin "N" (uuid ...))` 本身不携带 `(at)`，由 `lib_symbols` 变换派生。
+- **修复**：平移器件必须同步平移其全部属性 `(at)`，绝不向实例化 `(pin ...)` 注入 `(at)`。
+
+### 坑 12：KiCad 10 全局库表采用嵌套 `(type "Table")` 间接指向
+- **现象**：KiCad 10 用户级 `%APPDATA%\kicad\10.0\fp-lib-table` / `sym-lib-table` 可能只有一条 `(lib (name "KiCad") (type "Table") (uri "..."))` 间接条目；若解析器不递归展开 `type "Table"`，会把 `Device`、`power` 等全部官方标准库误报为“未注册”。
+- **修复**：读取全局库表时必须按深度与防循环保护递归展开 `(type "Table")` 指向的真实表文件。
+
+### 坑 13：KiCad GUI 打开持锁覆盖 + 旋转对称 2 脚件导致贴脚标签静默互换
+- **现象**：① KiCad GUI 打开工程时会在同目录生成 `~<文件名>.lck`，并在退出/保存时从内存覆盖外部脚本写盘结果（修改 `kicad_common.json` 自定义变量同样会被退出覆盖）；② 在 eeschema GUI 中将带贴脚标签的 2 脚对称器件旋转 180° 或镜像时，标签坐标不动而引脚对调，**ERC 全绿但两条网络静默互换**！
+- **修复**：① 所有外部写入前默认检查 `~*.lck` 锁文件阻断竞争（`TARGET_LOCKED`），若强制放行须立即在 KiCad 中执行 `File > Revert`；② 每次人工在 GUI 改动过原理图后，必跑 `kicad_gate_check.py verify <sch> <pcb>` 或 `sch --diff-net` 按引脚连通等价类抓隐蔽拓扑漂移。
+
+### 坑 14：自建/转换符号库“同坐标重合引脚”导致 ERC 失明短路
+- **现象**：手写或脚本转换 `.kicad_sym` 时若把两个不同引脚放在同一连接坐标，KiCad 会将其视为同一电气节点直接短接，且 **ERC 不会报错**。
+- **修复**：每次新增或转换自定义符号库后运行 `kicad_gate_check.py sym <xxx.kicad_sym>`，硬拦截非显式堆叠的同坐标重合引脚、非 `100 mil` 离格引脚及过量 `unspecified` 类型引脚。

@@ -21,6 +21,38 @@ sys.stdout.reconfigure(encoding="utf-8")
 GRID_MM = 2.54  # 100 mil 标准原理图电气网格
 
 
+def find_kicad_lock_files(target_path: Path) -> list[Path]:
+    """检测目标文件同目录是否存在 KiCad GUI 持锁文件 (~<name>.lck)，防止外写与 GUI 内存保存冲突。"""
+    target = target_path.resolve()
+    parent = target.parent
+    if not parent.exists():
+        return []
+    candidates = {
+        parent / f"~{target.name}.lck",
+        parent / f"~{target.stem}.kicad_pro.lck",
+        parent / f"~{target.stem}.kicad_sch.lck",
+        parent / f"~{target.stem}.kicad_pcb.lck",
+    }
+    return sorted(p for p in candidates if p.exists())
+
+
+def assert_not_kicad_locked(target_path: Path, allow_open: bool = False) -> None:
+    """外部写盘前的 GUI 持锁护栏：KiCad GUI 打开时会持锁并在退出/保存时覆盖外部修改。"""
+    locks = find_kicad_lock_files(target_path)
+    if not locks:
+        return
+    names = ", ".join(p.name for p in locks)
+    if not allow_open:
+        raise RuntimeError(
+            f"TARGET_LOCKED: 检测到 KiCad GUI 锁文件 ({names})。"
+            "请先关闭 KiCad 再写入，或显式传 allow_open=True / --allow-open 并在写入后于 KiCad 执行 File > Revert。"
+        )
+    print(
+        f"[WARN-LOCK] 已按 --allow-open 放行写入，但检测到 KiCad 锁文件 ({names})；"
+        "完成后请务必在 KiCad 中执行 File > Revert，切勿直接 Ctrl+S 覆盖。"
+    )
+
+
 def ensure_kicad_symbol_env() -> None:
     """自动探测并注入 KICAD_SYMBOL_DIR，防止 kicad-sch-api 找不到 KiCad 10 官方符号库。"""
     if os.environ.get("KICAD_SYMBOL_DIR"):
@@ -237,8 +269,10 @@ def postprocess_kicad10_sch(
     sch_path: Path,
     reposition_texts: bool = True,
     init_pro: bool = True,
+    allow_open: bool = False,
 ) -> Path:
     """对保存后的 .kicad_sch 执行幂等 KiCad 10 兼容性与版面洁癖后处理。"""
+    assert_not_kicad_locked(sch_path, allow_open=allow_open)
     txt = sch_path.read_text(encoding="utf-8")
 
     # 1. 升级 KiCad 10 文件头版本
@@ -286,12 +320,20 @@ def postprocess_kicad10_sch(
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("用法: uv run python scripts/kicad10_sch_helper.py <xxx.kicad_sch>")
-        raise SystemExit(1)
-    target = Path(sys.argv[1]).resolve()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="KiCad 10 原理图标准后处理清洗工具")
+    parser.add_argument("target", type=Path, help="目标 .kicad_sch 文件路径")
+    parser.add_argument("--no-reposition", action="store_true", help="跳过 2 脚器件位号/值外移")
+    parser.add_argument("--allow-open", action="store_true", help="允许在 KiCad GUI 打开持锁时强制写入（写后须 File > Revert）")
+    args = parser.parse_args()
+    target = args.target.resolve()
     if not target.exists():
         print(f"文件不存在: {target}")
         raise SystemExit(1)
-    postprocess_kicad10_sch(target)
+    try:
+        postprocess_kicad10_sch(target, reposition_texts=not args.no_reposition, allow_open=args.allow_open)
+    except RuntimeError as exc:
+        print(f"[FAIL] {exc}")
+        raise SystemExit(6)
     print(f"已完成 KiCad 10 原理图标准后处理: {target}")

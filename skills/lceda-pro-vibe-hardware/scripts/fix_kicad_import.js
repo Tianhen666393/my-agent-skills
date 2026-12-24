@@ -69,6 +69,7 @@ const conflicts = [];
 let schDrcPassed = null;
 let pinDiffCount = null;
 let fpDiffCount = null;
+let schNetSource = 'skipped';
 
 // 4. 若工程包含原理图，执行 PWR_FLAG 清理、工程库封装回写与逐引脚网表核验
 if (pages && pages.length > 0) {
@@ -131,8 +132,27 @@ if (pages && pages.length > 0) {
   await sleep(400);
   schDrcPassed = await eda.sch_Drc.check(false, true);
 
-  // 逐引脚核对原理图与 PCB 网表电气一致性
-  const schNetRaw = await eda.sch_Netlist.getNetlist();
+  // 逐引脚核对原理图与 PCB 网表电气一致性（优先探测新接口 sch_ManufactureData.getNetlistFile，兼容回退 sch_Netlist.getNetlist）
+  let schNetRaw = null;
+  schNetSource = 'unavailable';
+  if (typeof eda.sch_ManufactureData?.getNetlistFile === 'function') {
+    try {
+      const f = await eda.sch_ManufactureData.getNetlistFile('netlist_check', 'JLCEDA');
+      if (f && typeof f.text === 'function') {
+        const txt = await f.text();
+        if (txt && txt.trim().startsWith('{')) {
+          schNetRaw = txt;
+          schNetSource = 'sch_ManufactureData.getNetlistFile';
+        }
+      }
+    } catch (err) {
+      bindErrors.push({ stage: 'sch_ManufactureData.getNetlistFile', reason: String(err?.message || err) });
+    }
+  }
+  if (!schNetRaw && typeof eda.sch_Netlist?.getNetlist === 'function') {
+    schNetRaw = await eda.sch_Netlist.getNetlist();
+    schNetSource = 'sch_Netlist.getNetlist';
+  }
   await eda.dmt_EditorControl.openDocument(pcbs[0].uuid);
   await sleep(500);
   const pcbNetRaw = await eda.pcb_Net.getNetlist();
@@ -179,7 +199,7 @@ return {
   deviceBindingConflicts: conflicts,
   deviceBindingErrors: bindErrors,
   schDrcPassed,
-  netlistDiff: { pinDiffCount, fpDiffCount },
+  netlistDiff: { pinDiffCount, fpDiffCount, schNetSource },
   pcbDrcPassedNormal,
   pcbDrcPassedStrict,
   pcbDrcDetail: {

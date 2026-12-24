@@ -28,7 +28,8 @@ description: 嘉立创 EDA 专业版（JLCEDA Pro ≥ V4.1.70）官方原生 CLI
 3. **长脚本必须走 `--code-file`**：多行 JS 或含引号/管道符的代码严禁内联 `--code`，一律写入临时 `.js` 并通过 `--code-file <正斜杠路径>` 执行。
 4. **先探后用、严禁盲猜 API**：写调用代码前先用 `lceda-pro doc api` 实时核实类名、方法名与参数签名。
 5. **切页必须等待就绪**：调用 `eda.dmt_EditorControl.openDocument(uuid)` 切换原理图/PCB 标签页后，必须等待 `300–600 ms` 再调 `sch_*` / `pcb_*` 接口，防止 `DOCUMENT_NOT_ACTIVE`。
-6. **半离线双轨提醒（开工/改板前必提）**：提醒用户优先采用桌面端**半离线模式**并将 `.eprj3` 保存至项目本地目录——实时改图/覆铜/DRC 走 `lceda-pro` CLI，版本追踪与机检封存走本地实体文件，规避全在线云端权限锁。
+6. **真持久化与写后回读铁律**：① CLI 外层 `ok: true` 或后台 autosave **不等于已保存**，重大改图收尾必须执行显式保存（核对真实保存结果）→ 建议重载/重新读取最新状态 → 复跑质检与 DRC；② `delete()` / `modify()` 返回 `true` 不等于实际生效（删线会合并相邻共线产生新 ID，封装内嵌过孔删除后重载会复活），**每次写入或删除必须执行写后 `getAll` 差集回读对账**。
+7. **半离线双轨提醒（开工/改板前必提）**：提醒用户优先采用桌面端**半离线模式**并将 `.eprj3` 保存至项目本地目录——实时改图/覆铜/DRC 走 `lceda-pro` CLI，版本追踪与机检封存走本地实体文件，规避全在线云端权限锁。
 
 ---
 
@@ -69,14 +70,20 @@ cmd /c "lceda-pro invoke --session <SESSION_ID> --code-file <SKILL_DIR>/scripts/
 2. **排针带框共网丝印入封装 API 要点**：
    - 创建框内引脚文字时，`pcb_PrimitiveString` 对齐枚举**必须传 `alignMode = 5`（`CENTER`）**，严禁误传 `2`（`LEFT_MIDDLE`）；
    - 若器件已在 PCB 生成板内封装实例，须通过 `lib_Footprint.openInEditor(comp.getState_Footprint().uuid, libUuid)` 直接编辑板内实例 `<pcbUuid>_<compId>` 并保存，画布方可立即生效且随器件移动。
-3. **PCB 图元修改与几何 API 红线**：
+3. **PCB 图元修改、增量布线与几何 API 红线**：
    - **改通孔孔径必重传外径**：调用 `pcb_PrimitivePad.modify` 修改通孔 `hole` 时，**必须同时显式重传 `pad` 外径**（如 `['ELLIPSE', 63, 63]` / `['RECT', 63, 63, 0]`），禁止只传 `{ hole }` 导致圆形焊盘外径被清零成无铜环裸孔；
+   - **锁定/修改过孔与走线防 `0.1 mil` 取整污染**：SDK 批量 `getAll` 返回的孔径/线宽可能按 `0.1 mil` 显示取整，修改或加锁前应优先调用 `toAsync() + reset()`（若可用）取精确几何并随修改字段一并传回，严禁只传锁位导致宿主按取整值写坏孔径；
+   - **`otherProperty` 严禁带入平台投影键**：批量回写或修改器件属性时，必须剔除 `Designator` / `Unique ID` / `Name` / `Add into BOM` / `Manufacturer*` / `Supplier*` 等投影键，防止器件库默认 `C?` / `U?` 占位符把全板位号覆写清零；
    - **先读真实包围盒校朝向**：立创封装原点与 0° 默认朝向常与 KiCad 不同，落位前先读焊盘/外框包围盒校准旋转角；
    - **覆铜禁用 `'R'` 简写**：`pcb_MathPolygon` 一律传显式闭合多边形顶点 `[x1, y1, 'L', x2, y1, x2, y2, x1, y2, x1, y1]`，防 Y 轴向上坐标系中 `'R'` 铺出板框外；明确配置铺铜连接 `connectMode`（直连 `1` vs 十字发散 `0`）并记入工艺表；
-   - **布线后全板折角机检**：写完走线后用脚本扫描同层共点折角，确保 0 个 `< 120°` 拐角。
-4. **规则回写与双端同源 DRC 验收铁律**：
+   - **关键网前置与增量补线纪律**：差分对/等长组必须在布线前声明（否则原生 DRC 不计算 skew）；**GND 仅在电源芯片局部回流与晶振包地走线**，其余靠短桩过孔 + 铺铜 + 缝合孔连通；每轮按 DRC `Connection Error` 清单做增量补线，禁止轻易整板清空重来。
+4. **独立静态质检与双端同源 DRC 验收铁律**：
    - 改规则先调 `getCurrentRuleConfiguration()`，仅改目标字段后将内层 **`current.config`**（非外层 `{ config, name }`）传给 `overwriteCurrentRuleConfiguration()` 并回读确认；
-   - 修改结束后必须执行 `rebuildAllCopperRegions()`，并同时运行 `sch_Drc.check` 与 **`pcb_Drc.check(true, false, false)` + `pcb_Drc.check(true, false, true)`**（与 UI DRC 面板 100% 同源；**严禁仅凭 `pcb_Drc.checkDetailed()` 的空列表误报 0 错**），实事求是汇报精确结果。
+   - 原理图或 PCB 完成绘制/修改后，先运行内置静态质检脚本补足官方 DRC 盲区（覆盖原理图标识压脚/零长线/孤网/过度打标签/去耦远离，以及 PCB `<120°` 折角/非 45° 斜线/走线穿焊盘/孤立铜岛/盘中孔/丝印放反或压焊盘/无网络死铜皮/跨内电层告警）：
+     ```powershell
+     cmd /c "lceda-pro invoke --session <SESSION_ID> --code-file <SKILL_DIR>/scripts/lceda_lint.js 2>&1"
+     ```
+   - 每次铜皮/删线/修补完成后必须先执行 `rebuildAllCopperRegions()`（否则过期铺铜连通态会冒出大面积同网假开路），并确保 **EasyEDA 桌面窗口处于前台未遮挡状态**，再同时运行 `sch_Drc.check` 与 **`pcb_Drc.check(true, false, false)` + `pcb_Drc.check(true, false, true)`**（与 UI DRC 面板 100% 同源；**严禁仅凭 `pcb_Drc.checkDetailed()` 的空列表误报 0 错**，超时切前台单次重跑而非循环堆积），实事求是汇报精确结果。
 5. **文档重命名 API**：使用 `eda.dmt_Schematic.modifySchematicName` / `eda.dmt_Pcb.modifyPcbName` 修改子文档名（绕过云端团队工程根名称权限锁）。
 
 ---

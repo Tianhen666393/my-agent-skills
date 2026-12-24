@@ -1,0 +1,665 @@
+// 嘉立创 EDA 专业版（JLCEDA Pro >= V4.1.70）只读静态质检脚本（原理图 + PCB 双模自动识别）
+// 补足官方 DRC 盲区：覆盖原理图 11 项拓扑/可读性巡检与 PCB 11 项几何/丝印/铺铜/地孔巡检。
+// 用法：cmd /c "lceda-pro invoke --session <SESSION_ID> --code-file <本脚本正斜杠路径> 2>&1"
+
+const GND_NET_RE = /^(GND|AGND|DGND|PGND|GNDA|GNDD|EARTH)$/i;
+const PWR_NET_RE = /(vcc|vdd|3v3|5v|12v|vbat|vbus|vsys|\+)/i;
+
+function safeCall(fn, fallback, limitations, label) {
+  try {
+    return fn();
+  } catch (err) {
+    limitations.push(`${label}: ${String(err?.message || err)}`);
+    return fallback;
+  }
+}
+
+function ptKey(x, y) {
+  return `${Math.round(Number(x) * 100) / 100},${Math.round(Number(y) * 100) / 100}`;
+}
+
+function pointToSegDist(px, py, x1, y1, x2, y2) {
+  const vx = x2 - x1;
+  const vy = y2 - y1;
+  const l2 = vx * vx + vy * vy;
+  if (l2 < 1e-9) return Math.hypot(px - x1, py - y1);
+  const u = Math.max(0, Math.min(1, ((px - x1) * vx + (py - y1) * vy) / l2));
+  return Math.hypot(px - (x1 + u * vx), py - (y1 + u * vy));
+}
+
+function extractWireSegments(rawLine) {
+  // 兼容 [[x1,y1],[x2,y2],...] 或 [x1,y1,x2,y2,...] 两种官方折线数组结构
+  if (!Array.isArray(rawLine) || rawLine.length === 0) return [];
+  const pts = [];
+  if (Array.isArray(rawLine[0])) {
+    for (const p of rawLine) {
+      if (Array.isArray(p) && p.length >= 2) pts.push([Number(p[0]), Number(p[1])]);
+    }
+  } else {
+    for (let i = 0; i + 1 < rawLine.length; i += 2) {
+      pts.push([Number(rawLine[i]), Number(rawLine[i + 1])]);
+    }
+  }
+  const segs = [];
+  for (let i = 0; i + 1 < pts.length; i++) {
+    segs.push([pts[i], pts[i + 1]]);
+  }
+  return segs;
+}
+
+function estimatePadHalfExtentMil(pad) {
+  // 解析官方 pad tuple（如 ['ELLIPSE', w, h] / ['RECT', w, h, r] / ['OVAL', w, h]），并按旋转角估算轴对齐半宽半高
+  const shape = typeof pad.getState_Pad === 'function' ? pad.getState_Pad() : null;
+  let w = 20;
+  let h = 20;
+  let precise = false;
+  if (Array.isArray(shape) && shape.length >= 3) {
+    const kind = String(shape[0] || '').toUpperCase();
+    if (kind === 'ELLIPSE' || kind === 'RECT' || kind === 'OVAL' || kind === 'ROUND') {
+      const sw = Number(shape[1]);
+      const sh = Number(shape[2]);
+      if (Number.isFinite(sw) && Number.isFinite(sh) && sw > 0 && sh > 0) {
+        w = sw;
+        h = sh;
+        precise = true;
+      }
+    }
+  }
+  const rot = (((Number(pad.getState_Rotation?.() || 0) % 180) + 180) % 180);
+  const rad = (rot * Math.PI) / 180;
+  const c = Math.abs(Math.cos(rad));
+  const s = Math.abs(Math.sin(rad));
+  return {
+    hx: (w * c + h * s) / 2,
+    hy: (w * s + h * c) / 2,
+    precise,
+  };
+}
+
+function addFinding(findings, severity, rule, message, meta = undefined) {
+  const item = { severity, rule, message };
+  if (meta) item.meta = meta;
+  findings.push(item);
+}
+
+async function lintSchematic(docInfo) {
+  const findings = [];
+  const limitations = [];
+
+  const allComps = (await eda.sch_PrimitiveComponent.getAll()) || [];
+  const allWires = (await eda.sch_PrimitiveWire.getAll()) || [];
+
+  const parts = [];
+  const flags = [];
+  for (const c of allComps) {
+    const ctype = String(c.getState_ComponentType?.() || '').toLowerCase();
+    const pid = c.getState_PrimitiveId();
+    const x = Number(c.getState_X());
+    const y = Number(c.getState_Y());
+    const rot = Number(c.getState_Rotation?.() || 0);
+    const des = String(c.getState_Designator?.() || '');
+    const net = String(c.getState_Net?.() || '');
+    const subPart = String(c.getState_SubPartName?.() || '');
+    const uid = String(c.getState_UniqueId?.() || '');
+    if (ctype === 'part') {
+      const pins = (await safeCall(() => eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(pid), [], limitations, `getAllPins(${des || pid})`)) || [];
+      parts.push({ pid, x, y, rot, des, subPart, uid, pins });
+    } else if (ctype === 'netflag' || ctype === 'netport') {
+      flags.push({ pid, ctype, x, y, rot, net });
+    }
+  }
+
+  // 1. 构建导线拓扑端点索引，同时捕捉零长度导线
+  const wireAdj = new Map(); // ptKey -> Set<ptKey>
+  const wireDeg = new Map(); // ptKey -> number
+  const wireSegs = [];
+  for (const w of allWires) {
+    const wid = w.getState_PrimitiveId();
+    const segs = extractWireSegments(w.getState_Line?.());
+    for (const [a, b] of segs) {
+      if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-4) {
+        addFinding(findings, 'error', 'zero_wire', `导线 ${wid} @(${a[0]}, ${a[1]}) 长度为 0（DRC 会报错）`, { pid: wid, at: a });
+        continue;
+      }
+      const ka = ptKey(a[0], a[1]);
+      const kb = ptKey(b[0], b[1]);
+      if (!wireAdj.has(ka)) wireAdj.set(ka, new Set());
+      if (!wireAdj.has(kb)) wireAdj.set(kb, new Set());
+      wireAdj.get(ka).add(kb);
+      wireAdj.get(kb).add(ka);
+      wireDeg.set(ka, (wireDeg.get(ka) || 0) + 1);
+      wireDeg.set(kb, (wireDeg.get(kb) || 0) + 1);
+      wireSegs.push([a, b, ka, kb]);
+    }
+  }
+
+  // 2. 引脚索引、重复位号与 5-grid 核验
+  const pinAt = new Map(); // ptKey -> [{ label, des, pinNum, pinName, x, y, noConnected, isIc }]
+  const partCountByKey = new Map();
+  let totalPins = 0;
+  for (const p of parts) {
+    if (p.des && !p.des.endsWith('?')) {
+      const k = `${p.des}::${p.subPart}`;
+      partCountByKey.set(k, (partCountByKey.get(k) || 0) + 1);
+    }
+    if (Math.abs(p.x % 5) > 0.01 || Math.abs(p.y % 5) > 0.01) {
+      addFinding(findings, 'info', 'off_grid', `器件 ${p.des || p.pid} @(${p.x}, ${p.y}) 不在 5 raw 标准网格上`);
+    }
+    const isIc = p.pins.length > 4;
+    for (const pin of p.pins) {
+      totalPins++;
+      const px = Number(pin.getState_X());
+      const py = Number(pin.getState_Y());
+      const pnum = String(pin.getState_PinNumber?.() || '');
+      const pname = String(pin.getState_PinName?.() || '');
+      const nc = Boolean(pin.getState_NoConnected?.());
+      const k = ptKey(px, py);
+      if (!pinAt.has(k)) pinAt.set(k, []);
+      pinAt.get(k).push({ label: `${p.des}.${pnum}(${pname})`, des: p.des, pinNum: pnum, pinName: pname, x: px, y: py, noConnected: nc, isIc });
+    }
+  }
+  for (const [k, cnt] of partCountByKey.entries()) {
+    if (cnt > 1) {
+      const [des, sub] = k.split('::');
+      addFinding(findings, 'error', 'dup_designator', `同页存在重复位号 ${des}${sub ? ` (子件 ${sub})` : ''} 共 ${cnt} 次`);
+    }
+  }
+
+  // 3. 网络标识压脚 (DRC fatal)、悬空标识与网格检查
+  const flagAt = new Map();
+  for (const f of flags) {
+    const k = ptKey(f.x, f.y);
+    flagAt.set(k, f);
+    if (pinAt.has(k)) {
+      addFinding(findings, 'error', 'flag_on_pin', `${f.ctype} '${f.net}' @(${f.x}, ${f.y}) 与引脚 ${pinAt.get(k)[0].label} 直接重叠（易触发 DRC fatal，须经非零短线连接）`, { net: f.net, at: [f.x, f.y] });
+    }
+    if (!wireAdj.has(k) && !pinAt.has(k)) {
+      addFinding(findings, 'warning', 'flag_no_wire', `${f.ctype} '${f.net}' @(${f.x}, ${f.y}) 悬空，未连接任何导线`);
+    }
+    if (Math.abs(f.x % 5) > 0.01 || Math.abs(f.y % 5) > 0.01) {
+      addFinding(findings, 'info', 'off_grid', `${f.ctype} '${f.net}' @(${f.x}, ${f.y}) 不在 5 raw 标准网格上`);
+    }
+  }
+
+  // 4. 悬空引脚 & 空连导线端点
+  for (const [k, plist] of pinAt.entries()) {
+    for (const pin of plist) {
+      if (!pin.noConnected && !wireAdj.has(k) && !flagAt.has(k) && plist.length === 1) {
+        addFinding(findings, 'warning', 'floating_pin', `引脚 ${pin.label} @(${pin.x}, ${pin.y}) 悬空（无导线/标识且未标 NC）`);
+      }
+    }
+  }
+  for (const [k, dgr] of wireDeg.entries()) {
+    if (dgr === 1 && !pinAt.has(k) && !flagAt.has(k)) {
+      addFinding(findings, 'error', 'dangling_wire', `导线端点 @(${k}) 空连（degree=1 且无引脚/标识）`);
+    }
+  }
+
+  // 5. Union-Find 追踪单脚孤网、去耦距离与过度按名接线（SOP 规模阈值：>= 30 引脚）
+  const parent = new Map();
+  function ufind(x) {
+    if (!parent.has(x)) parent.set(x, x);
+    let r = x;
+    while (parent.get(r) !== r) r = parent.get(r);
+    let cur = x;
+    while (parent.get(cur) !== r) {
+      const nxt = parent.get(cur);
+      parent.set(cur, r);
+      cur = nxt;
+    }
+    return r;
+  }
+  function uunion(a, b) {
+    parent.set(ufind(a), ufind(b));
+  }
+  for (const [, , ka, kb] of wireSegs) uunion(ka, kb);
+  for (const k of pinAt.keys()) ufind(k);
+  for (const k of flagAt.keys()) ufind(k);
+
+  const compMembers = new Map();
+  for (const k of parent.keys()) {
+    const r = ufind(k);
+    if (!compMembers.has(r)) compMembers.set(r, { pins: [], flags: [], pts: [] });
+    const bucket = compMembers.get(r);
+    if (pinAt.has(k)) {
+      for (const p of pinAt.get(k)) {
+        bucket.pins.push(p);
+        bucket.pts.push([p.x, p.y]);
+      }
+    }
+    if (flagAt.has(k)) {
+      const f = flagAt.get(k);
+      bucket.flags.push(f.net);
+      bucket.pts.push([f.x, f.y]);
+    }
+  }
+
+  const icPowerPinPts = [];
+  for (const m of compMembers.values()) {
+    if (m.pins.length === 1 && m.flags.length === 0 && wireAdj.has(ptKey(m.pins[0].x, m.pins[0].y))) {
+      addFinding(findings, 'warning', 'single_pin_net', `引脚 ${m.pins[0].label} 仅连到无命名孤立导线（实质空连）`);
+    }
+    const isPwrNet = m.flags.some(n => PWR_NET_RE.test(n) && !GND_NET_RE.test(n));
+    if (isPwrNet) {
+      for (const p of m.pins) {
+        if (p.isIc) icPowerPinPts.push([p.x, p.y]);
+      }
+    }
+  }
+
+  if (totalPins >= 30) {
+    // 过度按名接线：违背同功能区物理导线直连铁律
+    const ratio = flags.length / totalPins;
+    if (ratio > 0.6) {
+      addFinding(findings, 'warning', 'flag_density', `标识/端口密度过高 (${flags.length}/${totalPins} = ${(ratio * 100).toFixed(0)}% > 60%)，同功能区应改用正交物理导线直连`);
+    }
+    // 短信号网拆成分散标签
+    const sigByName = new Map();
+    for (const m of compMembers.values()) {
+      for (const fn of new Set(m.flags)) {
+        if (!fn || PWR_NET_RE.test(fn) || GND_NET_RE.test(fn)) continue;
+        if (!sigByName.has(fn)) sigByName.set(fn, { pins: new Set(), pts: [], roots: new Set() });
+        const item = sigByName.get(fn);
+        for (const p of m.pins) item.pins.add(p.label);
+        for (const pt of m.pts) item.pts.push(pt);
+        item.roots.add(m);
+      }
+    }
+    for (const [netName, info] of sigByName.entries()) {
+      if (info.roots.size >= 2 && info.pins.size >= 2 && info.pins.size <= 3 && info.pts.length >= 2) {
+        const xs = info.pts.map(p => p[0]);
+        const ys = info.pts.map(p => p[1]);
+        const span = (Math.max(...xs) - Math.min(...xs)) + (Math.max(...ys) - Math.min(...ys));
+        if (span < 250) {
+          addFinding(findings, 'warning', 'local_net_as_flag', `短距信号网 '${netName}' (${info.pins.size} 脚, 跨度 ${span.toFixed(0)} raw < 250) 使用分散标签，建议改本地直连导线`);
+        }
+      }
+    }
+    // 去耦电容距 IC 电源引脚过远
+    if (icPowerPinPts.length > 0) {
+      for (const p of parts) {
+        if (!/^C\d+$/i.test(p.des) || p.pins.length !== 2) continue;
+        const onPwr = p.pins.some(pin => {
+          const r = ufind(ptKey(pin.getState_X(), pin.getState_Y()));
+          const m = compMembers.get(r);
+          return m && m.flags.some(n => PWR_NET_RE.test(n) && !GND_NET_RE.test(n));
+        });
+        if (!onPwr) continue;
+        const dmin = Math.min(...icPowerPinPts.map(([ix, iy]) => Math.abs(p.x - ix) + Math.abs(p.y - iy)));
+        if (dmin > 120) {
+          addFinding(findings, 'warning', 'decap_far', `去耦电容 ${p.des} 距最近 IC 电源脚 ${dmin.toFixed(0)} raw (> 120)，请就近移至对应芯片电源脚旁`);
+        }
+      }
+    }
+  }
+
+  return buildResult('schematic', docInfo, {
+    parts: parts.length,
+    flags: flags.length,
+    wires: allWires.length,
+    totalPins,
+  }, findings, limitations);
+}
+
+async function lintPcb(docInfo) {
+  const findings = [];
+  const limitations = [];
+
+  const comps = (await safeCall(() => eda.pcb_PrimitiveComponent.getAll(), [], limitations, 'pcb_PrimitiveComponent.getAll')) || [];
+  const lines = (await safeCall(() => eda.pcb_PrimitiveLine.getAll(), [], limitations, 'pcb_PrimitiveLine.getAll')) || [];
+  const vias = (await safeCall(() => eda.pcb_PrimitiveVia.getAll(), [], limitations, 'pcb_PrimitiveVia.getAll')) || [];
+  const pours = (await safeCall(() => eda.pcb_PrimitivePour.getAll(), [], limitations, 'pcb_PrimitivePour.getAll')) || [];
+  const strings = (await safeCall(() => eda.pcb_PrimitiveString.getAll(), [], limitations, 'pcb_PrimitiveString.getAll')) || [];
+  const attrs = (await safeCall(() => eda.pcb_PrimitiveAttribute.getAll(), [], limitations, 'pcb_PrimitiveAttribute.getAll')) || [];
+  const layers = (await safeCall(() => eda.pcb_Layer.getAllLayers(), [], limitations, 'pcb_Layer.getAllLayers')) || [];
+
+  // 1. 采集全部焊盘及器件层映射
+  const compById = new Map();
+  const pads = [];
+  for (const c of comps) {
+    const cid = c.getState_PrimitiveId();
+    const des = String(c.getState_Designator?.() || '');
+    const clayer = Number(c.getState_Layer?.() || 1);
+    compById.set(cid, { pid: cid, des, layer: clayer });
+    const cpads = (await safeCall(() => eda.pcb_PrimitiveComponent.getAllPinsByPrimitiveId(cid), [], limitations, `getPads(${des || cid})`)) || [];
+    for (const pad of cpads) {
+      const px = Number(pad.getState_X());
+      const py = Number(pad.getState_Y());
+      const pnum = String(pad.getState_PadNumber?.() || '');
+      const pnet = String(pad.getState_Net?.() || '');
+      const player = Number(pad.getState_Layer?.() || clayer);
+      const { hx, hy, precise } = estimatePadHalfExtentMil(pad);
+      const isThrough = player === 12; // 嘉立创 Multi-Layer = 12
+      pads.push({ des, pnum, label: `${des}.${pnum}`, net: pnet, layer: player, isThrough, x: px, y: py, hx, hy, precise });
+    }
+  }
+
+  // 2. 过孔索引与盘中孔（Via-in-Pad）硬检
+  const viaList = vias.map(v => ({
+    pid: v.getState_PrimitiveId(),
+    net: String(v.getState_Net?.() || ''),
+    x: Number(v.getState_X()),
+    y: Number(v.getState_Y()),
+    dia: Number(v.getState_Diameter?.() || 24),
+    drill: Number(v.getState_HoleDiameter?.() || 12),
+  }));
+
+  for (const pad of pads) {
+    if (pad.isThrough) continue;
+    for (const v of viaList) {
+      const vr = v.dia / 2;
+      const dx = Math.max(0, Math.abs(v.x - pad.x) - pad.hx);
+      const dy = Math.max(0, Math.abs(v.y - pad.y) - pad.hy);
+      // 过孔外径侵入贴片 SMD 焊盘边缘（未留阻焊桥）即判盘中孔
+      if (Math.hypot(dx, dy) < vr - 0.5) {
+        addFinding(findings, 'error', 'via_in_pad', `贴片焊盘 ${pad.label} (${pad.net || '无网'}) 存在盘中孔 ${v.pid} @(${v.x.toFixed(1)}, ${v.y.toFixed(1)} mil)`, { pad: pad.label, viaId: v.pid });
+      }
+    }
+  }
+
+  // 3. 接地 SMD 焊盘 <= 1.8 mm (70.87 mil) 就近地孔审计（与 KiCad 侧口径完全一致）
+  const MAX_GND_DIST_MIL = 70.87;
+  let totalGndSmd = 0;
+  let farGndSmd = 0;
+  const gndViasByNet = new Map();
+  for (const v of viaList) {
+    if (GND_NET_RE.test(v.net)) {
+      if (!gndViasByNet.has(v.net)) gndViasByNet.set(v.net, []);
+      gndViasByNet.get(v.net).push([v.x, v.y]);
+    }
+  }
+  const gndPthByNet = new Map();
+  for (const p of pads) {
+    if (p.isThrough && GND_NET_RE.test(p.net)) {
+      if (!gndPthByNet.has(p.net)) gndPthByNet.set(p.net, []);
+      gndPthByNet.get(p.net).push([p.x, p.y]);
+    }
+  }
+  for (const p of pads) {
+    if (p.isThrough || !GND_NET_RE.test(p.net)) continue;
+    totalGndSmd++;
+    const cands = [...(gndViasByNet.get(p.net) || []), ...(gndPthByNet.get(p.net) || [])];
+    const minDist = cands.length > 0 ? Math.min(...cands.map(([vx, vy]) => Math.hypot(vx - p.x, vy - p.y))) : 9999;
+    if (minDist > MAX_GND_DIST_MIL) {
+      farGndSmd++;
+      addFinding(findings, 'warning', 'gnd_smd_far_via', `接地 SMD 焊盘 ${p.label} (${p.net}) 距最近同网地孔 ${(minDist * 0.0254).toFixed(2)} mm > 1.80 mm`);
+    }
+  }
+
+  // 4. 走线几何审计：<120° 锐角/直角、非 0/45/90/135° 斜线、悬空死端、穿焊盘、孤立铜岛
+  const copperLines = [];
+  const nodeDirs = new Map(); // layer|net|pt -> [{ux, uy, pid}]
+  for (const ln of lines) {
+    const layer = Number(ln.getState_Layer?.() || 0);
+    // 仅审计铜层：TOP=1, BOTTOM=2, 内层 >= 15（跳过丝印 3/4、板框 11 等非铜层）
+    if (layer !== 1 && layer !== 2 && layer < 15) continue;
+    const pid = ln.getState_PrimitiveId();
+    const net = String(ln.getState_Net?.() || '');
+    const x1 = Number(ln.getState_StartX());
+    const y1 = Number(ln.getState_StartY());
+    const x2 = Number(ln.getState_EndX());
+    const y2 = Number(ln.getState_EndY());
+    const len = Math.hypot(x2 - x1, y2 - y1);
+    if (len < 0.05) continue;
+    copperLines.push({ pid, layer, net, x1, y1, x2, y2, len });
+
+    // 非 0/45/90/135° 任意角度斜线检查（容忍 2° 浮点/短线误差）
+    if (len >= 5.0) {
+      const ang = (((Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI) % 180 + 180) % 180;
+      const mod45 = ang % 45;
+      const dev = Math.min(mod45, 45 - mod45);
+      if (dev > 2.0) {
+        addFinding(findings, 'warning', 'non_orthogonal', `走线 ${pid} (${net || '无网'}, L${layer}) 偏离 0/45/90° 栅格 ${dev.toFixed(1)}°`, { pid, layer, net });
+      }
+    }
+
+    const ux = (x2 - x1) / len;
+    const uy = (y2 - y1) / len;
+    const k1 = `${layer}|${net}|${ptKey(x1, y1)}`;
+    const k2 = `${layer}|${net}|${ptKey(x2, y2)}`;
+    if (!nodeDirs.has(k1)) nodeDirs.set(k1, []);
+    if (!nodeDirs.has(k2)) nodeDirs.set(k2, []);
+    nodeDirs.get(k1).push({ ux, uy, pid, x: x1, y: y1 });
+    nodeDirs.get(k2).push({ ux: -ux, uy: -uy, pid, x: x2, y: y2 });
+  }
+
+  function insideSameNetPad(layer, net, px, py) {
+    return pads.some(p =>
+      p.net === net &&
+      (p.isThrough || p.layer === layer) &&
+      Math.abs(px - p.x) <= p.hx + 1.0 &&
+      Math.abs(py - p.y) <= p.hy + 1.0
+    );
+  }
+  function anchoredToPadOrVia(layer, net, px, py) {
+    if (insideSameNetPad(layer, net, px, py)) return true;
+    return viaList.some(v => v.net === net && Math.hypot(v.x - px, v.y - py) <= v.dia / 2 + 1.0);
+  }
+
+  // 4.1 裸露拐角 <120° & 悬空死端
+  for (const [key, vecs] of nodeDirs.entries()) {
+    const [layerStr, net] = key.split('|');
+    const layer = Number(layerStr);
+    const { x, y } = vecs[0];
+
+    if (vecs.length === 1) {
+      // 检查是否落在了另一条同层同网走线中段（T 型连接）或焊盘/过孔内
+      const onOtherSeg = copperLines.some(seg =>
+        seg.pid !== vecs[0].pid && seg.layer === layer && seg.net === net &&
+        pointToSegDist(x, y, seg.x1, seg.y1, seg.x2, seg.y2) <= 1.0
+      );
+      if (!onOtherSeg && !anchoredToPadOrVia(layer, net, x, y)) {
+        addFinding(findings, 'warning', 'dangling_track_end', `走线 ${vecs[0].pid} (${net || '无网'}, L${layer}) 端点 @(${x.toFixed(1)}, ${y.toFixed(1)} mil) 悬空未接焊盘/过孔`);
+      }
+      continue;
+    }
+
+    if (insideSameNetPad(layer, net, x, y)) continue;
+    const uniq = [];
+    for (const v of vecs) {
+      if (!uniq.some(u => Math.hypot(v.ux - u.ux, v.uy - u.uy) < 0.02)) uniq.push(v);
+    }
+    if (uniq.length < 2) continue;
+    const thresh = uniq.length === 2 ? 120.0 : 85.0;
+    let minAng = 180.0;
+    for (let i = 0; i < uniq.length; i++) {
+      for (let j = i + 1; j < uniq.length; j++) {
+        const dot = Math.max(-1, Math.min(1, uniq[i].ux * uniq[j].ux + uniq[i].uy * uniq[j].uy));
+        const ang = (Math.acos(dot) * 180) / Math.PI;
+        if (ang < minAng) minAng = ang;
+      }
+    }
+    if (minAng < thresh - 0.5) {
+      addFinding(findings, 'error', 'acute_or_right_angle', `L${layer} 网络 ${net || '无网'} @(${x.toFixed(1)}, ${y.toFixed(1)} mil) 存在 ${minAng.toFixed(1)}° 拐角 (< ${thresh}° 铁律)`);
+    }
+  }
+
+  // 4.2 走线中段穿过非端点焊盘中心（track-over-pad）
+  for (const seg of copperLines) {
+    for (const pad of pads) {
+      if (!pad.isThrough && pad.layer !== seg.layer) continue;
+      // 跳过正常终止在该焊盘内的端点走线
+      const startIn = Math.abs(seg.x1 - pad.x) <= pad.hx + 1.0 && Math.abs(seg.y1 - pad.y) <= pad.hy + 1.0;
+      const endIn = Math.abs(seg.x2 - pad.x) <= pad.hx + 1.0 && Math.abs(seg.y2 - pad.y) <= pad.hy + 1.0;
+      if (startIn || endIn) continue;
+      if (pointToSegDist(pad.x, pad.y, seg.x1, seg.y1, seg.x2, seg.y2) < Math.min(pad.hx, pad.hy) * 0.7) {
+        const sev = pad.net && seg.net && pad.net !== seg.net ? 'error' : 'warning';
+        addFinding(findings, sev, 'track_over_pad', `走线 ${seg.pid} (${seg.net}, L${seg.layer}) 中段穿过非端点焊盘 ${pad.label} (${pad.net})`);
+      }
+    }
+  }
+
+  // 4.3 孤立铜岛（互连走线组未连接任何焊盘且不在同网铺铜保护下）
+  const pouredNets = new Set(pours.map(p => String(p.getState_Net?.() || '')).filter(Boolean));
+  const segAdj = copperLines.map(() => []);
+  const endMap = new Map();
+  copperLines.forEach((seg, idx) => {
+    for (const k of [`${seg.layer}|${seg.net}|${ptKey(seg.x1, seg.y1)}`, `${seg.layer}|${seg.net}|${ptKey(seg.x2, seg.y2)}`]) {
+      if (!endMap.has(k)) endMap.set(k, []);
+      for (const other of endMap.get(k)) {
+        segAdj[idx].push(other);
+        segAdj[other].push(idx);
+      }
+      endMap.get(k).push(idx);
+    }
+  });
+  const visited = new Uint8Array(copperLines.length);
+  for (let i = 0; i < copperLines.length; i++) {
+    if (visited[i]) continue;
+    const queue = [i];
+    visited[i] = 1;
+    const group = [];
+    let touchesPad = false;
+    while (queue.length > 0) {
+      const cur = queue.pop();
+      const s = copperLines[cur];
+      group.push(s);
+      if (insideSameNetPad(s.layer, s.net, s.x1, s.y1) || insideSameNetPad(s.layer, s.net, s.x2, s.y2)) {
+        touchesPad = true;
+      }
+      for (const nxt of segAdj[cur]) {
+        if (!visited[nxt]) {
+          visited[nxt] = 1;
+          queue.push(nxt);
+        }
+      }
+    }
+    if (!touchesPad && group.length >= 2 && !pouredNets.has(group[0].net)) {
+      addFinding(findings, 'warning', 'floating_track_island', `孤立铜岛（网络 ${group[0].net || '无网'}，含 ${group.length} 条互连线段，未锚定任何焊盘）`, {
+        pids: group.slice(0, 10).map(g => g.pid),
+      });
+    }
+  }
+
+  // 5. 铺铜与内电层检查：无网络死铜皮 + 内电层提示
+  for (const pour of pours) {
+    const net = String(pour.getState_Net?.() || '').trim();
+    if (!net) {
+      addFinding(findings, 'warning', 'netless_pour', `覆铜 ${pour.getState_PrimitiveId()} (L${pour.getState_Layer?.()}) 未绑定任何网络（死铜皮）`);
+    }
+  }
+  const planeLayers = (layers || []).filter(l => String(l?.type || l?.layerType || '').toUpperCase().includes('PLANE'));
+  if (planeLayers.length > 0) {
+    limitations.push(
+      `检测到 ${planeLayers.length} 个内电层 (PLANE)：doc reload 后内电层铺铜可能对 pcb_PrimitivePour.getAll() 不可见，且晚于内电层建立的异网过孔需以原生 pcb_Drc.check 实测反焊盘与连通性为准。`
+    );
+  }
+
+  // 6. 丝印检查：放反层/反显/顶层镜像/倒置竖排/压焊盘
+  const checkSilkItem = (kind, pid, text, layer, x, y, rot, fontSize, reverse, mirror, parentCompId, keyName) => {
+    if (layer !== 3 && layer !== 4) return;
+    const isTopSilk = layer === 3;
+    if (reverse) {
+      addFinding(findings, 'error', 'silkscreen_flipped', `丝印 '${text}' (${pid}, L${layer}) 开启了 reverse 反显`);
+    }
+    if (isTopSilk && mirror) {
+      addFinding(findings, 'error', 'silkscreen_flipped', `顶层丝印 '${text}' (${pid}) 开启了 mirror 镜像（板面读反）`);
+    }
+    if (parentCompId && compById.has(parentCompId)) {
+      const comp = compById.get(parentCompId);
+      const expectSilk = comp.layer === 2 ? 4 : 3;
+      if (layer !== expectSilk) {
+        addFinding(findings, 'error', 'silkscreen_flipped', `器件 ${comp.des} 在 L${comp.layer}，但其丝印 '${text}' 落在对侧 L${layer}`);
+      }
+    }
+    if (keyName === 'Designator') {
+      const normRot = ((Math.round(rot) % 360) + 360) % 360;
+      if (normRot === 180) {
+        addFinding(findings, 'warning', 'silkscreen_upside_down', `位号 '${text}' (${pid}) 旋转 180° 倒置`);
+      }
+    }
+    // 估算文字占位框检查是否压住同面焊盘
+    const fs = Number(fontSize) > 0 ? Number(fontSize) : 40;
+    const estW = Math.max(fs, String(text || '').length * fs * 0.62);
+    const estH = fs;
+    const sameCopperLayer = isTopSilk ? 1 : 2;
+    for (const pad of pads) {
+      if (!pad.isThrough && pad.layer !== sameCopperLayer) continue;
+      if (Math.abs(x - pad.x) < pad.hx + estW * 0.35 && Math.abs(y - pad.y) < pad.hy + estH * 0.35) {
+        addFinding(findings, 'warning', 'silk_over_pad', `丝印 '${text}' (${pid}, L${layer}) 疑似压在同面焊盘 ${pad.label} 上`);
+        break;
+      }
+    }
+  };
+
+  for (const a of attrs) {
+    const visible = Boolean(a.getState_ValueVisible?.() ?? true);
+    if (!visible) continue;
+    checkSilkItem(
+      'attribute',
+      a.getState_PrimitiveId(),
+      String(a.getState_Value?.() || ''),
+      Number(a.getState_Layer?.() || 0),
+      Number(a.getState_X?.() || 0),
+      Number(a.getState_Y?.() || 0),
+      Number(a.getState_Rotation?.() || 0),
+      Number(a.getState_FontSize?.() || 40),
+      Boolean(a.getState_Reverse?.()),
+      Boolean(a.getState_Mirror?.()),
+      a.getState_ParentPrimitiveId?.(),
+      String(a.getState_Key?.() || '')
+    );
+  }
+  for (const s of strings) {
+    checkSilkItem(
+      'string',
+      s.getState_PrimitiveId(),
+      String(s.getState_Text?.() || ''),
+      Number(s.getState_Layer?.() || 0),
+      Number(s.getState_X?.() || 0),
+      Number(s.getState_Y?.() || 0),
+      Number(s.getState_Rotation?.() || 0),
+      Number(s.getState_FontSize?.() || 40),
+      Boolean(s.getState_Reverse?.()),
+      Boolean(s.getState_Mirror?.()),
+      null,
+      ''
+    );
+  }
+
+  return buildResult('pcb', docInfo, {
+    components: comps.length,
+    pads: pads.length,
+    copperLines: copperLines.length,
+    vias: viaList.length,
+    pours: pours.length,
+    totalGndSmd,
+    farGndSmd,
+  }, findings, limitations);
+}
+
+function buildResult(mode, docInfo, stats, findings, limitations) {
+  const counts = { error: 0, warning: 0, info: 0 };
+  const byRule = {};
+  for (const f of findings) {
+    counts[f.severity] = (counts[f.severity] || 0) + 1;
+    byRule[f.rule] = (byRule[f.rule] || 0) + 1;
+  }
+  return {
+    mode,
+    documentUuid: docInfo?.uuid || null,
+    documentType: docInfo?.documentType || null,
+    passed: counts.error === 0,
+    strictPassed: counts.error === 0 && counts.warning === 0,
+    counts,
+    byRule,
+    stats,
+    limitations,
+    findings: findings.slice(0, 80),
+    truncatedFindings: Math.max(0, findings.length - 80),
+  };
+}
+
+const docInfo = await eda.dmt_SelectControl.getCurrentDocumentInfo();
+if (!docInfo) {
+  throw new Error('未能读取当前激活文档信息，请确认嘉立创 EDA 桌面端已打开原理图或 PCB 标签页');
+}
+
+// 官方文档枚举：1 = 原理图页，3 = PCB 文档
+if (docInfo.documentType === 1) {
+  return await lintSchematic(docInfo);
+}
+if (docInfo.documentType === 3) {
+  return await lintPcb(docInfo);
+}
+throw new Error(`当前激活文档类型 (${docInfo.documentType}) 不支持静态质检，请先切换到原理图页或 PCB 标签页后再运行`);

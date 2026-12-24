@@ -27,6 +27,38 @@ CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 GND_NET_RE = re.compile(r"^(GND|AGND|DGND|PGND|GNDA|GNDD|EARTH)$", re.IGNORECASE)
 
 
+def find_kicad_lock_files(target_path: Path) -> list[Path]:
+    """检测目标文件同目录是否存在 KiCad GUI 持锁文件 (~<name>.lck)，防止外写被 GUI 保存覆盖。"""
+    target = target_path.resolve()
+    parent = target.parent
+    if not parent.exists():
+        return []
+    candidates = {
+        parent / f"~{target.name}.lck",
+        parent / f"~{target.stem}.kicad_pro.lck",
+        parent / f"~{target.stem}.kicad_pcb.lck",
+        parent / f"~{target.stem}.kicad_sch.lck",
+    }
+    return sorted(p for p in candidates if p.exists())
+
+
+def assert_not_kicad_locked(target_path: Path, allow_open: bool = False) -> None:
+    """PCB/工程写盘前检查 KiCad GUI 持锁状态，默认阻断写竞争。"""
+    locks = find_kicad_lock_files(target_path)
+    if not locks:
+        return
+    names = ", ".join(p.name for p in locks)
+    if not allow_open:
+        raise RuntimeError(
+            f"TARGET_LOCKED: 检测到 KiCad GUI 锁文件 ({names})。"
+            "请先关闭 KiCad 再生成/写回，或显式传 allow_open=True 并在完成后执行 File > Revert。"
+        )
+    print(
+        f"[WARN-LOCK] 已按 allow_open=True 放行写入，但检测到 KiCad 锁文件 ({names})；"
+        "完成后请在 KiCad 中执行 File > Revert。"
+    )
+
+
 def mm(val: float) -> int:
     return pcbnew.FromMM(val)
 
@@ -448,8 +480,9 @@ def stitch_gnd_and_edge_fence(
     return pad_vias_added, fence_added
 
 
-def sync_kicad_pro_rules(pro_path: Path) -> None:
+def sync_kicad_pro_rules(pro_path: Path, allow_open: bool = False) -> None:
     """将嘉立创 4 层免费板工程规则同步写入 .kicad_pro，避免默认 0.20 mm 最小线宽引起假 DRC 报错。"""
+    assert_not_kicad_locked(pro_path, allow_open=allow_open)
     data = json.loads(pro_path.read_text(encoding="utf-8")) if pro_path.exists() else {}
     board_cfg = data.setdefault("board", {})
     ds = board_cfg.setdefault("design_settings", {})

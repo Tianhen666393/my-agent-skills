@@ -41,16 +41,19 @@ description: 硬件系统架构调研、核心芯片自主选型、多方案 PK 
 方案拍板后、动手画图前，对每颗核心 IC 强制执行：
 1. **核验真实引脚与极限参数**：查阅官方 PDF Datasheet（或用 `easyeda2kicad --symbol --lcsc_id=Cxxxxx` 拉回嘉立创原版符号核对引脚表），严禁凭记忆猜引脚编号。
 2. **核算全部外围关键公式**：
-   - 电源类：FB 分压公式、电感峰值/饱和电流、输入/输出容值与耐压、LDO 功耗 $P=(V_{\text{in}}-V_{\text{out}})I$、自恢复保险丝 $I_{\text{hold}}/I_{\text{trip}}$；
+   - 电源类：FB 分压公式、电感峰值/饱和电流、输入/输出容值与耐压、LDO 功耗 $P=(V_{\text{in}}-V_{\text{out}})I$、热阻温升 $T_j = T_a + P\theta_{JA}$、自恢复保险丝 $I_{\text{hold}}/I_{\text{trip}}$；
    - 模拟/时钟类：滤波器/运放增益与带宽、晶振匹配电容 $C=2(C_L-C_{\text{stray}})$、ESD 寄生电容与高速串联匹配电阻；
-   - 逻辑/防错类：`EN / BOOT / NRST` 上下拉、未用引脚处理（NC/接地）、跨电源域防倒灌排查。
+   - 逻辑/防错类：`EN / BOOT / NRST` 上下拉、未用引脚处理（NC/接地）、跨电源域 IO 绝对最大耐压防倒灌排查；
+   - **可选标准公式复核**：复杂定量核算可按需调用零依赖离线计算器 `uvx --from akcli-kicad akcli calc`（含 IPC-2221 线宽、E 系列阻容对齐、I²C 上拉窗口、RC 滤波、Buck/Boost 等 60 项引注标准公式）交叉验算。
 3. 合并零散阻容值收敛 BOM 料号，锁定有现货的 `LCSC` 编号；若涉及用户固定接口规范（如 **实验室 4P 2.54 mm** `C7429634` 受/供电镜像线序、卧插 `SMA-KE-2`、M3 星月孔），按需查阅 `../hardware-design-standards/references/lab-interface-conventions.md`。
 
 ### 阶段 4：标准化交付与下游交接
 在项目目录输出三份清晰文档（作为下游画图与审图的唯一真理源）：
 1. **`架构与选型方案书.md`**：需求指标、多方案 PK 结论、电源树与信号链框图、关键参数计算过程。
 2. **`BOM_选型说明.md`**：器件位号规划、型号、阻容值/耐压/精度、封装（贴片阻容默认 `Allegro_Passives`，其余标明 `LCSC` 编号）及选型理由。
-3. **`datasheet_constraints.md`**：核心 IC 真实引脚表、必接外围约束与防踩坑清单（供下游 `kicad-vibe-hardware` / `lceda-pro-vibe-hardware` 绘图及独立盲审子代理逐条对照验错）。
+3. **`datasheet_constraints.md`**：核心 IC 真实引脚表、必接外围约束、**带原文溯源的红线参数**与防踩坑清单（供下游 `kicad-vibe-hardware` / `lceda-pro-vibe-hardware` 绘图及独立盲审子代理逐条对照验错）：
+   - 关键限值与基准（`Vref`、晶振 `CL`、IO 绝对最大耐压、$\theta_{JA}$、额定电流）必须标注 **`PDF 文件名 + 页码 + 表格/原文依据`**（优先取参数表行，不凭特性曲线目测拍脑袋）；
+   - 显式列出关键拓扑断言（必须直连/同网、禁止短接、关键阻容标称值与公差窗口、必标 `NC` 引脚），且注明标为 `DNP` 的器件不充当去耦/上拉/保护达标项。
 
 ---
 
