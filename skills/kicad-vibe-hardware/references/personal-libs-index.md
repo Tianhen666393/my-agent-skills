@@ -1,6 +1,6 @@
 # 本机永久自定义封装库索引（`LCSC_Personal`）
 
-本文件采用**按需读取**机制：仅当项目使用本机永久自定义立创器件（如卧插 SMA、M3 星月定位孔等）或新增 `.elibz2` 永久器件时查阅。
+本文件记录本机 **KiCad 10** 永久自定义封装库 `LCSC_Personal` 的符号绑定与板边精确放置坐标口诀。跨 EDA 通用的接口物理线序与选型约定见 [lab-interface-conventions.md](../../hardware-design-standards/references/lab-interface-conventions.md)。
 
 - **全局封装库路径**：`C:\Users\tianhen\Documents\KiCad_Personal_Libs\LCSC_Personal.pretty\`
 - **配套 3D 模型路径**：`C:\Users\tianhen\Documents\KiCad_Personal_Libs\LCSC_Personal.3dshapes\`

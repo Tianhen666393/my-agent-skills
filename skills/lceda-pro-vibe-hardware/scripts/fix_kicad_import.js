@@ -9,7 +9,7 @@ if (!pcbs || pcbs.length === 0) {
   throw new Error('当前工程未找到 PCB 文档，请确认已打开目标工程窗口');
 }
 
-// 1. 激活 PCB，检测并修复 KiCad 导入器将过孔内径/外径规则写反的 Bug
+// 1. 激活 PCB，检测并成对还原 KiCad 导入器将过孔内径/外径规则写反的 Bug
 await eda.dmt_EditorControl.openDocument(pcbs[0].uuid);
 await sleep(400);
 
@@ -18,16 +18,34 @@ const viaForm = current?.config?.Physics?.['Via Size']?.viaSize?.form;
 let viaRuleFixed = false;
 const viaBefore = viaForm ? { ...viaForm } : null;
 
-if (viaForm && viaForm.viaInnerdiameterMin > viaForm.viaOuterdiameterMin) {
-  // 导入器把内径(约0.3mm)写到了外径字段、外径(约0.5~0.6mm)写到了内径字段，此处换正并按嘉立创免费四层板基线校准
-  viaForm.viaInnerdiameterMin = 0.29972;
-  viaForm.viaInnerdiameterMax = 6.2992;
-  viaForm.viaInnerdiameterDefault = 0.3048;
-  viaForm.viaOuterdiameterMin = 0.50038;
-  viaForm.viaOuterdiameterMax = 9.99998;
-  viaForm.viaOuterdiameterDefault = 0.6096;
+if (
+  viaForm &&
+  (viaForm.viaInnerdiameterMin > viaForm.viaOuterdiameterMin ||
+    viaForm.viaInnerdiameterDefault > viaForm.viaOuterdiameterDefault)
+) {
+  // 先将导入器反置的 Min / Default / Max 内外径成对交换还原，保留用户或原工程自定义的合理上限
+  const origInnerMin = viaForm.viaInnerdiameterMin;
+  const origInnerDef = viaForm.viaInnerdiameterDefault;
+  const origInnerMax = viaForm.viaInnerdiameterMax;
+  const origOuterMin = viaForm.viaOuterdiameterMin;
+  const origOuterDef = viaForm.viaOuterdiameterDefault;
+  const origOuterMax = viaForm.viaOuterdiameterMax;
+
+  viaForm.viaInnerdiameterMin = Math.max(0.29972, Math.min(origInnerMin, origOuterMin));
+  viaForm.viaOuterdiameterMin = Math.max(0.45, Math.max(origInnerMin, origOuterMin));
+
+  const swappedInnerDef = Math.min(origInnerDef, origOuterDef);
+  const swappedOuterDef = Math.max(origInnerDef, origOuterDef);
+  viaForm.viaInnerdiameterDefault = swappedInnerDef >= viaForm.viaInnerdiameterMin ? swappedInnerDef : 0.3048;
+  viaForm.viaOuterdiameterDefault = swappedOuterDef >= viaForm.viaOuterdiameterMin ? swappedOuterDef : 0.6096;
+
+  viaForm.viaInnerdiameterMax = Math.max(viaForm.viaInnerdiameterDefault, Math.min(origInnerMax, origOuterMax, 6.2992));
+  viaForm.viaOuterdiameterMax = Math.max(viaForm.viaOuterdiameterDefault, origInnerMax, origOuterMax, 9.99998);
+
   viaRuleFixed = await eda.pcb_Drc.overwriteCurrentRuleConfiguration(current.config);
 }
+
+const viaAfter = viaForm ? { ...viaForm } : null;
 
 // 2. 重建全板覆铜（消除导入或添加泪滴后铜皮未避让引起的间距报错）
 const pourRes = await eda.pcb_PrimitivePour.rebuildAllCopperRegions();
@@ -54,7 +72,6 @@ let fpDiffCount = null;
 
 // 4. 若工程包含原理图，执行 PWR_FLAG 清理、工程库封装回写与逐引脚网表核验
 if (pages && pages.length > 0) {
-  const pwrFlagIdsAll = [];
   const devToFps = {};
 
   for (const page of pages) {
@@ -85,7 +102,6 @@ if (pages && pages.length > 0) {
     if (pagePwrIds.length > 0) {
       const delOk = await eda.sch_PrimitiveComponent.delete(pagePwrIds);
       if (delOk) pwrDeleted += pagePwrIds.length;
-      pwrFlagIdsAll.push(...pagePwrIds);
     }
   }
 
@@ -145,13 +161,16 @@ if (pages && pages.length > 0) {
   }
 }
 
-// 5. 回到 PCB 执行最终 DRC 验收
+// 5. 回到 PCB 执行与界面 DRC 面板 100% 同源的双模式布尔验收（严禁仅凭 checkDetailed 空数组误报 0 错）
 await eda.dmt_EditorControl.openDocument(pcbs[0].uuid);
 await sleep(500);
-const pcbDrc = await eda.pcb_Drc.checkDetailed({ strict: false, showUI: true });
+const pcbDrcPassedNormal = await eda.pcb_Drc.check(true, false, false);
+const pcbDrcPassedStrict = await eda.pcb_Drc.check(true, false, true);
+const pcbDrcDetail = await eda.pcb_Drc.checkDetailed({ strict: false, showUI: true });
 
 return {
   viaBefore,
+  viaAfter,
   viaRuleFixed,
   pourRebuiltCount,
   pcbComponentCount: Object.keys(pcbMap).length,
@@ -161,10 +180,12 @@ return {
   deviceBindingErrors: bindErrors,
   schDrcPassed,
   netlistDiff: { pinDiffCount, fpDiffCount },
-  pcbDrc: {
-    state: pcbDrc?.state,
-    totalCount: pcbDrc?.totalCount,
-    failedItems: pcbDrc?.failedItems,
-    violations: (pcbDrc?.violations || []).slice(0, 20),
+  pcbDrcPassedNormal,
+  pcbDrcPassedStrict,
+  pcbDrcDetail: {
+    state: pcbDrcDetail?.state,
+    totalCount: pcbDrcDetail?.totalCount,
+    failedItems: pcbDrcDetail?.failedItems,
+    violations: (pcbDrcDetail?.violations || []).slice(0, 20),
   },
 };

@@ -20,9 +20,10 @@
 | **chat-to-tech-note** | [`skills/chat-to-tech-note`](skills/chat-to-tech-note) | 对话记录提纯结构化技术笔记：对多轮 AI 聊天导出记录去水提纯、清洗脏表格、联动同目录 PDF 数据手册核验截取 300 DPI 原图，并执行二次差集零丢失核查。 |
 | **skill-dev-guide** | [`skills/skill-dev-guide`](skills/skill-dev-guide) | 个人 Skill 开发与维护规范：统一约束目录骨架、`openai.yaml` 与索引配套、省 Token 渐进式披露、Windows/Python 脚本安全基线，以及 `my-agent-skills` + CC Switch 无冲突分发闭环。 |
 | **bom-procurement-check** | [`skills/bom-procurement-check`](skills/bom-procurement-check) | 跨平台选品比价与采购核价填表：支持电子元器件 BOM 与日常/工具耗材双模式，覆盖淘宝/1688/立创三平台比价、淘宝前台防风控检索、全维度 SKU 实机核验（规避 Windows `&skuId=` 截断）及复用母版零格式改动另存带日期采购表。 |
-| **kicad-vibe-hardware** | [`skills/kicad-vibe-hardware`](skills/kicad-vibe-hardware) | KiCad 10 Vibe Hardware 硬件自动化设计规范：覆盖 BOM 选型收敛、高可读性纯文本原理图、ERC/自短路/网表 diff 确定性门禁、独立盲审、立创 `.elibz2` 封装 1:1 转换及嘉立创 4 层板工程级几何坐标 PCB 布局布线。 |
-| **lceda-pro-vibe-hardware** | [`skills/lceda-pro-vibe-hardware`](skills/lceda-pro-vibe-hardware) | 嘉立创 EDA 专业版（≥ V4.1.70）官方原生 CLI (`lceda-pro`) 与 MCP 自动化设计规范：支持实时接管桌面窗口、动态查询 `eda.*` API 绘制/修改原理图与 PCB，并内置一键修复 KiCad 导入报错脚本（过孔内外径写反、原理图缺封装、清理 `PWR_FLAG`、重建覆铜与双端 DRC 验收）。 |
-| **hardware-arch-design** | [`skills/hardware-arch-design`](skills/hardware-arch-design) | 硬件系统架构调研与自主选型设计：支持 0→1 全新立项、半成品除错补全与既有电路参数重算优化三大入口，覆盖多芯片方案 PK、Datasheet 逐脚硬核验与方案拍板交接。 |
+| **hardware-arch-design** | [`skills/hardware-arch-design`](skills/hardware-arch-design) | 硬件系统架构调研与自主选型设计：支持 0→1 全新立项、半成品除错补全与既有电路参数重算优化三大入口，覆盖多芯片方案 PK、Datasheet 逐脚硬核验与向 KiCad / 嘉立创绘图的方案拍板交接。 |
+| **hardware-design-standards** | [`skills/hardware-design-standards`](skills/hardware-design-standards) | 个人跨 EDA 硬件工程规范与审板底座（SSOT）：统一维护 PCB 动手前必问清单、原理图正交直连与水平外置审美、45° 走线与零盘中孔铁律、四层法拉第笼与 `≤ 1.8 mm` 地孔覆盖、专属丝印（Times New Roman / 楷体 + 排针同网共框入封装）、实验室固定接口线序及五档盲审标准。 |
+| **kicad-vibe-hardware** | [`skills/kicad-vibe-hardware`](skills/kicad-vibe-hardware) | KiCad 10 Vibe Hardware 工具驱动与门禁引擎：联动个人规范底座，内置原理图网格构建与 KiCad 10 自动后处理、ERC/自短路/多折点穿体/竖排字/网表 Diff 硬门禁、立创 `.elibz2` 全图元（含通孔/槽孔/星月缝合孔）封装转换、`pcbnew` 角度熔断构件库及嘉立创 Gerber/CPL/BOM 生产包导出。 |
+| **lceda-pro-vibe-hardware** | [`skills/lceda-pro-vibe-hardware`](skills/lceda-pro-vibe-hardware) | 嘉立创 EDA 专业版（≥ V4.1.70）官方原生 CLI (`lceda-pro`) 与 MCP 工具驱动规范：联动个人规范底座，支持实时接管桌面窗口、动态查询 `eda.*` API 精准映射原理图与 PCB 操作，并内置一键修复 KiCad 导入报错脚本（成对还原过孔内外径、回写封装、清理 `PWR_FLAG`、重建覆铜与双端同源 DRC 验收）。 |
 | **excel-template-fill** | [`skills/excel-template-fill`](skills/excel-template-fill) | Excel 样表原格式保护规范：参照已有 `.xlsx`/`.xls` 样表填写或派生对比表时，强制直接复用母版、仅改值与超链接，并执行写后样式与布局 0 差异校验。 |
 
 ---

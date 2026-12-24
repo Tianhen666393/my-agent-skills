@@ -1,0 +1,4 @@
+interface:
+  display_name: "个人硬件工程规范与审板标准"
+  short_description: "跨 KiCad 与嘉立创 EDA 通用的原理图/PCB 版面审美、走线工艺、专属丝印、实验室接口线序及五档审板规范。"
+  default_prompt: "使用 $hardware-design-standards 按我的个人硬件工程规范与版图标准审查或指导当前电路与 PCB 设计。"

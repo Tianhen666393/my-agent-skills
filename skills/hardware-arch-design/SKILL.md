@@ -1,11 +1,11 @@
 ---
 name: hardware-arch-design
-description: 硬件系统架构调研、核心芯片自主选型、多方案 PK 评估、Datasheet 逐脚约束核验与既有电路参数重算优化规范。当用户提出硬件项目指标/想法需要从零选型提方案、有半成品思路需要除错补全、或已有原理图需要重新核算关键器件参数与优化架构时使用；仅讨论或引用触发词时不执行，进入 KiCad 原理图/PCB 实际绘制改用 kicad-vibe-hardware，纯电子料跨平台比价采购改用 bom-procurement-check。
+description: 硬件系统架构调研、核心芯片自主选型、多方案 PK 评估、Datasheet 逐脚约束核验与既有电路参数重算优化规范。当用户提出硬件项目指标/想法需要从零选型提方案、有半成品思路需要除错补全、或已有原理图需要重新核算关键器件参数与优化架构时使用；仅讨论或引用触发词时不执行，进入 KiCad 绘图改用 kicad-vibe-hardware，进入嘉立创 EDA 实时绘图改用 lceda-pro-vibe-hardware，版面与制版工艺审查改用 hardware-design-standards，纯电子料比价采购改用 bom-procurement-check。
 ---
 
 # 硬件架构调研与自主选型设计技能 (Hardware Arch Design)
 
-本技能负责**画原理图之前**的全部前端系统工程工作，核心原则：**先调研比选再拍板、先核 Datasheet 再定外围、用公式算参数而非凭感觉拍脑袋**。定稿后无缝交接给 `kicad-vibe-hardware`（KiCad 绘图）或 `bom-procurement-check`（比价采购）。
+本技能负责**画原理图之前**的全部前端系统工程工作，核心原则：**先调研比选再拍板、先核 Datasheet 再定外围、用公式算参数而非凭感觉拍脑袋**。定稿后无缝交接给 `kicad-vibe-hardware`（KiCad 10 离线绘图）、`lceda-pro-vibe-hardware`（嘉立创 EDA 桌面端绘图）或 `bom-procurement-check`（跨平台比价采购）。
 
 ---
 
@@ -44,13 +44,13 @@ description: 硬件系统架构调研、核心芯片自主选型、多方案 PK 
    - 电源类：FB 分压公式、电感峰值/饱和电流、输入/输出容值与耐压、LDO 功耗 $P=(V_{\text{in}}-V_{\text{out}})I$、自恢复保险丝 $I_{\text{hold}}/I_{\text{trip}}$；
    - 模拟/时钟类：滤波器/运放增益与带宽、晶振匹配电容 $C=2(C_L-C_{\text{stray}})$、ESD 寄生电容与高速串联匹配电阻；
    - 逻辑/防错类：`EN / BOOT / NRST` 上下拉、未用引脚处理（NC/接地）、跨电源域防倒灌排查。
-3. 合并零散阻容值收敛 BOM 料号，锁定有现货的 `LCSC` 编号；若涉及用户固定接口规范（如 **实验室4P2.54mm** `C7429634` 受/供电线序、卧插 SMA、M3 星月孔），按需查阅 `kicad-vibe-hardware/references/personal-libs-index.md`。
+3. 合并零散阻容值收敛 BOM 料号，锁定有现货的 `LCSC` 编号；若涉及用户固定接口规范（如 **实验室 4P 2.54 mm** `C7429634` 受/供电镜像线序、卧插 `SMA-KE-2`、M3 星月孔），按需查阅 `../hardware-design-standards/references/lab-interface-conventions.md`。
 
 ### 阶段 4：标准化交付与下游交接
 在项目目录输出三份清晰文档（作为下游画图与审图的唯一真理源）：
 1. **`架构与选型方案书.md`**：需求指标、多方案 PK 结论、电源树与信号链框图、关键参数计算过程。
 2. **`BOM_选型说明.md`**：器件位号规划、型号、阻容值/耐压/精度、封装（贴片阻容默认 `Allegro_Passives`，其余标明 `LCSC` 编号）及选型理由。
-3. **`datasheet_constraints.md`**：核心 IC 真实引脚表、必接外围约束与防踩坑清单（供下游 `kicad-vibe-hardware` 绘图与独立盲审子代理逐条对照验错）。
+3. **`datasheet_constraints.md`**：核心 IC 真实引脚表、必接外围约束与防踩坑清单（供下游 `kicad-vibe-hardware` / `lceda-pro-vibe-hardware` 绘图及独立盲审子代理逐条对照验错）。
 
 ---
 
@@ -58,4 +58,4 @@ description: 硬件系统架构调研、核心芯片自主选型、多方案 PK 
 
 - **严禁未确认先画图**：未经用户拍板方案，不得直接生成原理图或 PCB 文件。
 - **严禁编造参数与料号**：任何未查证的 Datasheet 极限值、引脚编号或 `LCSC` 编号必须如实标明“待核实”，绝不瞎编。
-- **上下游职责清晰**：本技能止步于定稿方案与约束文档；进入 KiCad 绘图与门禁交由 `kicad-vibe-hardware`，跨平台淘宝/立创比价下单表交由 `bom-procurement-check`。
+- **上下游职责清晰**：本技能止步于定稿方案与约束文档；进入 KiCad 自动化绘图与硬门禁交由 `kicad-vibe-hardware`，进入嘉立创 EDA 桌面端实时绘图交由 `lceda-pro-vibe-hardware`，跨平台淘宝/立创比价下单表交由 `bom-procurement-check`。

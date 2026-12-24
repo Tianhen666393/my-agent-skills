@@ -9,7 +9,7 @@
 ### 坑 1：KiCad 10 符号库中 `Crystal_GND24` 的 `private` 属性导致加载失败
 - **现象**：`kicad-cli sch erc` 报 `加载原理图失败 (exit code 3)`。
 - **根因**：KiCad 10 官方库新增 `(property private "KLC_S3.3" "...")`，`kicad-sch-api 0.5.6` 会将其错误序列化为 `(property "private" "KLC_S3.3" 无引号文本)`，且文件头仍写 KiCad 9 的 `(version 20250114)`。
-- **修复**：保存 `.kicad_sch` 后做两步后处理：
+  - 修复：直接调用 `scripts/kicad10_sch_helper.py` 中的 `postprocess_kicad10_sch()`，自动完成：
   1. 将头部 `(version 20250114)` 替换为 `(version 20251024)`，`(generator_version "9.0")` 替换为 `(generator_version "10.0")`；
   2. 用括号深度匹配删除 `(property "private" ...)` 完整子块（仅影响库注释检查，电气 100% 正常）。
 
@@ -48,7 +48,7 @@
 - **教训**：
   1. USB 90 Ω 差分对、晶振与电源主干必须按几何坐标手工规划平行通道，绝不交给 A* 自动绕线（否则会出现穿电阻肚皮、差分不平行、葫芦过孔）；
   2. 焊盘下地/下电源打过孔时，禁止只检查过孔终点空位就盲拉直线过去（极易横穿旁边焊盘与走线造成短路）；
-  3. 4 层板有完整 L2 GND 平面和 L4 辅地时，L1 顶层尽量不铺碎铜，避免产生大量未连接孤岛铜皮。
+  3. 4 层板 `F.Cu` / `B.Cu` 铺设 GND 铜皮时，必须开启 `pcbnew.ISLAND_REMOVAL_MODE_ALWAYS` 自动清除孤立死铜，并按叠层设置 `≥ 3H` 避让间距（`3313` 取 0.30 mm），防止残留无回流的悬空孤岛铜皮。
 
 ### 坑 9：KiCad 9/10 官方 IPC API（`kicad-python`）边界
 - KiCad 9/10 的 IPC API 仅支持运行中的 **PCB 编辑器**，尚不支持原理图编辑器与无头模式；无头脚本化批处理仍以 `kicad-sch-api`（原理图）+ KiCad 自带 `python.exe` `pcbnew`（PCB）+ `kicad-cli`（ERC/DRC/渲染/导出）为最稳主力栈。
