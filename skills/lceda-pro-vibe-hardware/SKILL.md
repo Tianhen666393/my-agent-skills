@@ -75,7 +75,8 @@ cmd /c "lceda-pro invoke --session <SESSION_ID> --code-file <SKILL_DIR>/scripts/
    - **锁定/修改过孔与走线防 `0.1 mil` 取整污染**：SDK 批量 `getAll` 返回的孔径/线宽可能按 `0.1 mil` 显示取整，修改或加锁前应优先调用 `toAsync() + reset()`（若可用）取精确几何并随修改字段一并传回，严禁只传锁位导致宿主按取整值写坏孔径；
    - **`otherProperty` 严禁带入平台投影键**：批量回写或修改器件属性时，必须剔除 `Designator` / `Unique ID` / `Name` / `Add into BOM` / `Manufacturer*` / `Supplier*` 等投影键，防止器件库默认 `C?` / `U?` 占位符把全板位号覆写清零；
    - **先读真实包围盒校朝向**：立创封装原点与 0° 默认朝向常与 KiCad 不同，落位前先读焊盘/外框包围盒校准旋转角；
-   - **覆铜禁用 `'R'` 简写**：`pcb_MathPolygon` 一律传显式闭合多边形顶点 `[x1, y1, 'L', x2, y1, x2, y2, x1, y2, x1, y1]`，防 Y 轴向上坐标系中 `'R'` 铺出板框外；明确配置铺铜连接 `connectMode`（直连 `1` vs 十字发散 `0`）并记入工艺表；
+   - **覆铜禁用 `'R'` 简写与内电层孤岛避坑**：`pcb_MathPolygon` 一律传显式闭合多边形顶点 `[x1, y1, 'L', x2, y1, x2, y2, x1, y2, x1, y1]`，防 Y 轴向上坐标系中 `'R'` 铺出板框外；明确配置铺铜连接 `connectMode`（直连 `1` vs 十字发散 `0`）并记入工艺表；若使用内电层（`PLANE`）务必关闭「保留孤岛」（或改用信号层覆铜 `preserveSilos = false`），避免密集插件焊盘间产生游离铜块报错；
+   - **按网络绑定自动线宽规则 API**：在 `getCurrentRuleConfiguration().config.Physics.Track` 中新增自定义规则（如 `CLK_50OHM`、`POWER`）并调用 `overwriteCurrentRuleConfiguration()` 写回，再通过 `getNetRules()` 设置目标网络 `Track` 字段并调用 `overwriteNetRules()` 绑定；
    - **关键网前置与增量补线纪律**：差分对/等长组必须在布线前声明（否则原生 DRC 不计算 skew）；**GND 仅在电源芯片局部回流与晶振包地走线**，其余靠短桩过孔 + 铺铜 + 缝合孔连通；每轮按 DRC `Connection Error` 清单做增量补线，禁止轻易整板清空重来。
 4. **独立静态质检与双端同源 DRC 验收铁律**：
    - 改规则先调 `getCurrentRuleConfiguration()`，仅改目标字段后将内层 **`current.config`**（非外层 `{ config, name }`）传给 `overwriteCurrentRuleConfiguration()` 并回读确认；
