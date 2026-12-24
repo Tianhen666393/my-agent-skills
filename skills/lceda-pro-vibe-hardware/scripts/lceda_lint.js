@@ -489,7 +489,7 @@ async function lintPcb(docInfo) {
     }
   }
 
-  // 4.3 孤立铜岛（互连走线组未连接任何焊盘且不在同网铺铜保护下）
+  // 4.3 孤立铜岛（跨层经同网过孔桥接连通：整组走线/过孔未锚定任何焊盘且不在同网铺铜保护下）
   const pouredNets = new Set(pours.map(p => String(p.getState_Net?.() || '')).filter(Boolean));
   const segAdj = copperLines.map(() => []);
   const endMap = new Map();
@@ -503,6 +503,35 @@ async function lintPcb(docInfo) {
       endMap.get(k).push(idx);
     }
   });
+  // 将落在同一过孔铜域内的同网跨层走线桥接连通，避免多层板内层/底层换层走线被误判为孤立铜岛
+  const segTouchVia = new Uint8Array(copperLines.length);
+  const viasByNet = new Map();
+  for (const v of viaList) {
+    if (!v.net) continue;
+    if (!viasByNet.has(v.net)) viasByNet.set(v.net, []);
+    viasByNet.get(v.net).push(v);
+  }
+  const viaToSegs = new Map();
+  copperLines.forEach((seg, idx) => {
+    const netVias = viasByNet.get(seg.net);
+    if (!netVias) return;
+    for (const v of netVias) {
+      const tol = v.dia / 2 + 1.0;
+      if (pointToSegDist(v.x, v.y, seg.x1, seg.y1, seg.x2, seg.y2) <= tol) {
+        segTouchVia[idx] = 1;
+        if (!viaToSegs.has(v.pid)) viaToSegs.set(v.pid, []);
+        viaToSegs.get(v.pid).push(idx);
+      }
+    }
+  });
+  for (const idxs of viaToSegs.values()) {
+    for (let i = 1; i < idxs.length; i++) {
+      segAdj[idxs[0]].push(idxs[i]);
+      segAdj[idxs[i]].push(idxs[0]);
+    }
+  }
+  // 存在内电层时，含过孔且网络可能走内电层连通的线段组不误报孤立铜岛
+  const hasPlaneLayer = (layers || []).some(l => String(l?.type || l?.layerType || '').toUpperCase().includes('PLANE'));
   const visited = new Uint8Array(copperLines.length);
   for (let i = 0; i < copperLines.length; i++) {
     if (visited[i]) continue;
@@ -510,10 +539,12 @@ async function lintPcb(docInfo) {
     visited[i] = 1;
     const group = [];
     let touchesPad = false;
+    let touchesVia = false;
     while (queue.length > 0) {
       const cur = queue.pop();
       const s = copperLines[cur];
       group.push(s);
+      if (segTouchVia[cur]) touchesVia = true;
       if (insideSameNetPad(s.layer, s.net, s.x1, s.y1) || insideSameNetPad(s.layer, s.net, s.x2, s.y2)) {
         touchesPad = true;
       }
@@ -524,7 +555,8 @@ async function lintPcb(docInfo) {
         }
       }
     }
-    if (!touchesPad && group.length >= 2 && !pouredNets.has(group[0].net)) {
+    const planeProtected = hasPlaneLayer && touchesVia && (GND_NET_RE.test(group[0].net) || PWR_NET_RE.test(group[0].net));
+    if (!touchesPad && group.length >= 2 && !pouredNets.has(group[0].net) && !planeProtected) {
       addFinding(findings, 'warning', 'floating_track_island', `孤立铜岛（网络 ${group[0].net || '无网'}，含 ${group.length} 条互连线段，未锚定任何焊盘）`, {
         pids: group.slice(0, 10).map(g => g.pid),
       });
