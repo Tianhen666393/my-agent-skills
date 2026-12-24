@@ -34,8 +34,9 @@ description: 跨 EDA（嘉立创 EDA 专业版 / KiCad 10）独立只读审板�
   - 运行 `uv run python <MY_SKILLS_DIR>/kicad-vibe-hardware/scripts/kicad_gate_check.py pcb <xxx.kicad_pcb>`（及 `sch` 模式），获取精确 `ERC / DRC / Unconnected / dangling / 角度 / 盘中孔 / 地孔覆盖` 机检数据。
 
 ### 步骤 3：多模态看图盲审（渐进式加载参考图）
-凡用户提供了 PCB/原理图截图，或当前环境可导出 2D 顶/底层全图与局部放大图时，**必须按需读取本技能自带的两张实战正反例图对照盲审**：
+凡用户提供了 PCB/原理图截图，或当前环境可导出 2D 顶/底层全图与局部放大图时，**必须按需读取本技能自带的三张实战正反例图对照盲审**：
 - 走线与过孔反例对照：`assets/routing_anti_patterns.png`（通孔旁多余换层孔、同网线绕过过孔小圈、贴片焊盘内起拐/扭腰、通孔未从圆心 45° 直出）
+- 插件通孔出线正反例区分：`assets/th_pad_exit_cases.png`（周边无遮挡时应直接从圆心 45° 斜出，严禁无故留短尾；但若狭缝内有相邻线并行避让，允许从圆心先短直线再 45° 斜出，不得误判为错）
 - 排针带框丝印正反例对照：`assets/silkscreen_header_box.png`（`alignMode = 5` 正中对齐、外框与排针原框等宽、相邻同网合并共框并写入封装本体）
 
 视觉盲审必查 6 项：
