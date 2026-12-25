@@ -683,18 +683,68 @@ async function lintPcb(docInfo) {
     }
   }
 
-  // 8c. pad_exit_micro_jog：贴片/通孔焊盘出口短折微步（<= 8 mil）或焊盘铜皮内部起拐
+  // 8c. mid_trace_micro_jog：全板扫描走线中段微小错位台阶（两条共线/平行 45°/水平/竖直线之间夹了 0.05~4.0 mil 微错位）或非正交微短歪段
+  const midJogFlaggedPids = new Set();
   for (const seg of copperLines) {
     if (!seg.net || GND_NET_RE.test(seg.net)) continue;
-    const segLen = Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1);
-    if (segLen < 0.8 || segLen > 8.0) continue;
+    if (seg.len < 0.05 || seg.len > 4.0) continue;
+    const k1 = `${seg.layer}|${seg.net}|${ptKey(seg.x1, seg.y1)}`;
+    const k2 = `${seg.layer}|${seg.net}|${ptKey(seg.x2, seg.y2)}`;
+    const n1 = (nodeDirs.get(k1) || []).filter(v => v.pid !== seg.pid);
+    const n2 = (nodeDirs.get(k2) || []).filter(v => v.pid !== seg.pid);
+    const ux = (seg.x2 - seg.x1) / seg.len;
+    const uy = (seg.y2 - seg.y1) / seg.len;
+
+    let isCollinearOffset = false;
+    if (n1.length > 0 && n2.length > 0) {
+      for (const a of n1) {
+        for (const b of n2) {
+          // 两端邻段近似平行（同方向延伸）且中间短段与它们不共线 → 直线/斜线中段错位台阶
+          const parallelEnds = Math.abs(a.ux * b.ux + a.uy * b.uy) >= 0.96;
+          const nonCollinearMid = Math.abs(ux * a.ux + uy * a.uy) < 0.96;
+          if (parallelEnds && nonCollinearMid) {
+            isCollinearOffset = true;
+            break;
+          }
+        }
+        if (isCollinearOffset) break;
+      }
+    }
+
+    const ang = (((Math.atan2(seg.y2 - seg.y1, seg.x2 - seg.x1) * 180) / Math.PI) % 180 + 180) % 180;
+    const mod45 = ang % 45;
+    const dev45 = Math.min(mod45, 45 - mod45);
+    const isSkewMicroStub = dev45 > 5.0;
+
+    if (isCollinearOffset) {
+      midJogFlaggedPids.add(seg.pid);
+      addFinding(findings, 'warning', 'mid_trace_micro_jog', `L${seg.layer} 网络 ${seg.net} @(${seg.x1.toFixed(2)}, ${seg.y1.toFixed(2)} mil) 存在 ${seg.len.toFixed(2)} mil 直线/斜线中段错位台阶 (${seg.pid})，两侧走线本应拉通对齐`, { pid: seg.pid, net: seg.net, layer: seg.layer, x1: seg.x1, y1: seg.y1, x2: seg.x2, y2: seg.y2, len: Number(seg.len.toFixed(2)), kind: 'collinear_offset' });
+    } else if (isSkewMicroStub) {
+      // 若落在焊盘出口则留给 pad_exit_micro_jog 归类，避免重复告警
+      const nearPad = pads.some(pad =>
+        pad.net === seg.net && (pad.isThrough || pad.layer === seg.layer) &&
+        Math.min(Math.hypot(seg.x1 - pad.x, seg.y1 - pad.y), Math.hypot(seg.x2 - pad.x, seg.y2 - pad.y)) <= Math.max(pad.hx, pad.hy) + 18
+      );
+      if (!nearPad) {
+        midJogFlaggedPids.add(seg.pid);
+        addFinding(findings, 'warning', 'mid_trace_micro_jog', `L${seg.layer} 网络 ${seg.net} @(${seg.x1.toFixed(2)}, ${seg.y1.toFixed(2)} mil) 存在 ${seg.len.toFixed(2)} mil 非正交微短歪段 (${seg.pid}, 偏离 45° 栅格 ${dev45.toFixed(1)}°)`, { pid: seg.pid, net: seg.net, layer: seg.layer, x1: seg.x1, y1: seg.y1, x2: seg.x2, y2: seg.y2, len: Number(seg.len.toFixed(2)), kind: 'skew_micro_stub' });
+      }
+    }
+  }
+
+  // 8d. pad_exit_micro_jog：贴片/通孔焊盘出口短折微步（0.05 ~ 8 mil）
+  for (const seg of copperLines) {
+    if (!seg.net || GND_NET_RE.test(seg.net)) continue;
+    if (midJogFlaggedPids.has(seg.pid)) continue;
+    const segLen = seg.len;
+    if (segLen < 0.05 || segLen > 8.0) continue;
     for (const pad of pads) {
       if (pad.net !== seg.net) continue;
       if (!pad.isThrough && pad.layer !== seg.layer) continue;
       const d1 = Math.hypot(seg.x1 - pad.x, seg.y1 - pad.y);
       const d2 = Math.hypot(seg.x2 - pad.x, seg.y2 - pad.y);
       if (Math.min(d1, d2) <= Math.max(pad.hx, pad.hy) + 18) {
-        addFinding(findings, 'warning', 'pad_exit_micro_jog', `L${seg.layer} 焊盘 ${pad.label} (${seg.net}) 出口存在 ${segLen.toFixed(1)} mil 短折微步 (${seg.pid})，建议按焊盘真实中心直出消除扭腰`, { pid: seg.pid, pad: pad.label, net: seg.net, layer: seg.layer });
+        addFinding(findings, 'warning', 'pad_exit_micro_jog', `L${seg.layer} 焊盘 ${pad.label} (${seg.net}) 出口存在 ${segLen.toFixed(2)} mil 短折微步 (${seg.pid})，建议按焊盘真实中心直出消除扭腰`, { pid: seg.pid, pad: pad.label, net: seg.net, layer: seg.layer, x1: seg.x1, y1: seg.y1, x2: seg.x2, y2: seg.y2, len: Number(segLen.toFixed(2)) });
         break;
       }
     }

@@ -29,7 +29,7 @@ description: 跨 EDA（嘉立创 EDA 专业版 / KiCad 10）独立只读审板�
      ```powershell
      cmd /c "lceda-pro invoke --session <SESSION_ID> --code-file <MY_SKILLS_DIR>/lceda-pro-vibe-hardware/scripts/lceda_lint.js 2>&1"
      ```
-     重点核查：`via_in_pad`（盘中孔）、`acute_or_right_angle`（`< 120°` 拐角）、`dangling_track_end`（悬空断头）、`track_over_pad`（穿焊盘）、`gnd_smd_far_via`（接地焊盘离地孔 `> 1.8 mm`）、`redundant_via_near_th`（插件通孔旁多余换层孔）、`via_bypass_loop`（同网线绕孔小圈）、`pad_exit_micro_jog`（焊盘出口短折/焊盘内起拐）、`mixed_bus_widths`（同总线混用线宽）、`mounting_hole_grid`（定位孔 `10 mm` 整倍距）、`silk_over_pad` / `silkscreen_upside_down`。
+     重点核查：`via_in_pad`（盘中孔）、`acute_or_right_angle`（`< 120°` 拐角）、`dangling_track_end`（悬空断头）、`track_over_pad`（穿焊盘）、`gnd_smd_far_via`（接地焊盘离地孔 `> 1.8 mm`）、`redundant_via_near_th`（插件通孔旁多余换层孔）、`via_bypass_loop`（同网线绕孔小圈）、`mid_trace_micro_jog`（直线/45° 斜线中段 `0.05~4 mil` 微错位台阶或中段非正交微短歪段）、`pad_exit_micro_jog`（焊盘出口短折/扭腰）、`mixed_bus_widths`（同总线混用线宽）、`mounting_hole_grid`（定位孔 `10 mm` 整倍距）、`silk_over_pad` / `silkscreen_upside_down`。
 - **KiCad 10 工程**：
   - 运行 `uv run python <MY_SKILLS_DIR>/kicad-vibe-hardware/scripts/kicad_gate_check.py pcb <xxx.kicad_pcb>`（及 `sch` 模式），获取精确 `ERC / DRC / Unconnected / dangling / 角度 / 盘中孔 / 地孔覆盖` 机检数据。
 
