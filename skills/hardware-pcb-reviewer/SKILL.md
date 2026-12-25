@@ -29,7 +29,7 @@ description: 跨 EDA（嘉立创 EDA 专业版 / KiCad 10）独立只读审板�
      ```powershell
      cmd /c "lceda-pro invoke --session <SESSION_ID> --code-file <MY_SKILLS_DIR>/lceda-pro-vibe-hardware/scripts/lceda_lint.js 2>&1"
      ```
-     重点核查：`via_in_pad`（盘中孔）、`acute_or_right_angle`（`< 120°` 拐角）、`dangling_track_end`（悬空断头）、`track_over_pad`（穿焊盘）、`gnd_smd_far_via`（接地焊盘离地孔 `> 1.8 mm`）、`redundant_via_near_th`（插件通孔旁多余换层孔）、`via_bypass_loop`（同网线绕孔小圈）、`mid_trace_micro_jog`（直线/45° 斜线中段 `0.05~4 mil` 微错位台阶或中段非正交微短歪段）、`bend_inside_pad`（焊盘/过孔铜皮内部折弯小勾）、`off_center_pad_entry`（走线端点偏心接入通孔/过孔 `> 0.5 mil`）、`short_via_hop`（非电源/地信号网 `≤ 260 mil` 短距连续双过孔换层）、`decoupling_far_from_ic` & `decoupling_no_direct_trace`（去耦电容远离 IC 电源脚 `> 4.0 mm` 或与 IC 电源脚未同层铜箔直连、各打过孔走内层的“假去耦”）、`pad_exit_micro_jog`（焊盘出口短折/扭腰）、`mixed_bus_widths`（同总线混用线宽）、`mounting_hole_grid`（定位孔 `10 mm` 整倍距）、`silk_over_pad` / `silkscreen_upside_down`；原理图模式同步核查 `decap_far`（是否把去耦电容排成一排孤立挂标签而非就近直连对应 IC 电源脚）与 `decouplingMap` 归属表；并优先阅读输出中的 **`groupedSummary`**（按器件/网络聚合的高频根因统计），防止大量散落坐标淹没系统性偏移。
+     重点核查：`via_in_pad`（盘中孔）、`acute_or_right_angle`（`< 120°` 拐角）、`dangling_track_end`（悬空断头）、`track_over_pad`（穿焊盘）、`gnd_smd_far_via`（接地焊盘离地孔 `> 1.8 mm`）、`redundant_via_near_th`（插件通孔旁多余换层孔）、`via_bypass_loop`（同网线绕孔小圈）、`mid_trace_micro_jog`（直线/45° 斜线中段 `0.05~4 mil` 微错位台阶或中段非正交微短歪段）、`bend_inside_pad`（焊盘/过孔铜皮内部折弯小勾）、`off_center_pad_entry`（走线端点偏心接入通孔/过孔 `> 0.5 mil`）、`short_via_hop`（非电源/地信号网 `≤ 260 mil` 短距连续双过孔换层）、`decoupling_far_from_ic` & `decoupling_no_direct_trace`（去耦电容远离 IC 电源脚 `> 4.0 mm` 或与 IC 电源脚未同层铜箔直连、各打过孔走内层的“假去耦”）、`pad_exit_micro_jog`（焊盘出口短折/扭腰）、`mixed_bus_widths`（同总线混用线宽）、`mounting_hole_grid`（定位孔 `10 mm` 整倍距）、`silk_over_pad` / `silkscreen_upside_down`；原理图模式同步核查 `decap_far`（是否把去耦电容排成一排孤立挂标签而非就近直连对应 IC 电源脚）与 `decouplingMap` 归属表、`sch_flag_backwards`（电源/地符号反向扎进导线）、`sch_symbol_overlap`（元件与相邻电源/地符号碰撞重叠）、`sch_text_overlap`（水平元件下方参数文字与邻近信号线/网络标签叠字）；并优先阅读输出中的 **`groupedSummary`**（按器件/网络聚合的高频根因统计），防止大量散落坐标淹没系统性偏移。
 - **KiCad 10 工程**：
   - 运行 `uv run python <MY_SKILLS_DIR>/kicad-vibe-hardware/scripts/kicad_gate_check.py pcb <xxx.kicad_pcb>`（及 `sch` 模式），获取精确 `ERC / DRC / Unconnected / dangling / 角度 / 盘中孔 / 地孔覆盖` 机检数据。
 
@@ -38,6 +38,7 @@ description: 跨 EDA（嘉立创 EDA 专业版 / KiCad 10）独立只读审板�
 - 走线与过孔反例对照：`assets/routing_anti_patterns.png`（通孔旁多余换层孔、同网线绕过过孔小圈、贴片焊盘内起拐/扭腰、通孔未从圆心 45° 直出）
 - 插件通孔出线正反例区分：`assets/th_pad_exit_cases.png`（周边无遮挡时应直接从圆心 45° 斜出，严禁无故留短尾；但若狭缝内有相邻线并行避让，允许从圆心先短直线再 45° 斜出，不得误判为错）
 - 排针带框丝印正反例对照：`assets/silkscreen_header_box.png`（`alignMode = 5` 正中对齐、外框与排针原框等宽、相邻同网合并共框并写入封装本体）
+- 原理图去耦电容防重叠正反例对照：`assets/sch_decap_overlap.png`（左/上错例：GND 符号反向扎线、电容与邻脚 GND 图形碰撞、下方 `100nF` 与网络标签叠字；右/下正例：GND 朝外清晰不碰邻脚、位号与参数值 `C7 100nF` 统一置于元件上方水平并排）
 
 视觉盲审必查 6 项：
 1. **整体居中与机械对称**：器件群是否在板框内上下/左右均衡，定位孔是否避开排针/焊盘且优先满足 `10 mm (1 cm)` 整倍距；

@@ -321,6 +321,73 @@ async function lintSchematic(docInfo) {
       }
     }
 
+    // 4. 原理图碰撞与重叠审计：元件/符号重叠、GND/Power 反向扎线、参数文字与下方网络标签叠字
+    // 4a. 电源/地符号反向扎进导线 (sch_flag_backwards)
+    // 嘉立创约定：Ground rot=0 尾巴朝下 (0,-1)；rot=90 尾巴朝右 (+1,0)；rot=180 尾巴朝上 (0,+1)；rot=270 尾巴朝左 (-1,0)
+    // 注意：以实际导线从锚点出发的方向 vec 与符号主体朝向 bodyDir 的点积判定；若导线与主体同向 (dot > 0.7)，说明符号反装扎进了导线！
+    for (const fl of flags) {
+      if (fl.ctype !== 'netflag') continue;
+      const r = ((Math.round(fl.rot) % 360) + 360) % 360;
+      const isGnd = GND_NET_RE.test(fl.net);
+      // Ground rot=0 主体朝下 (0,-1), Power rot=0 主体朝上 (0,+1)；逆时针旋转 r 度
+      const rad = (r * Math.PI) / 180;
+      const baseX = 0, baseY = isGnd ? -1 : 1;
+      const bodyX = baseX * Math.cos(rad) - baseY * Math.sin(rad);
+      const bodyY = baseX * Math.sin(rad) + baseY * Math.cos(rad);
+      const fk = ptKey(fl.x, fl.y);
+      const connectedWires = wireSegs.filter(([a, b]) => ptKey(a[0], a[1]) === fk || ptKey(b[0], b[1]) === fk);
+      for (const [a, b] of connectedWires) {
+        const other = ptKey(a[0], a[1]) === fk ? b : a;
+        const dx = other[0] - fl.x, dy = other[1] - fl.y;
+        const l = Math.hypot(dx, dy);
+        if (l < 1) continue;
+        const dot = (dx / l) * bodyX + (dy / l) * bodyY;
+        if (dot > 0.7) {
+          addFinding(findings, 'warning', 'sch_flag_backwards', `电源/地符号 '${fl.net}' @(${fl.x}, ${fl.y}) rot=${r}° 朝向反向，符号本体扎进了相连导线内部，请旋转 180° 外伸`, { pid: fl.pid, net: fl.net, x: fl.x, y: fl.y, rot: r });
+          break;
+        }
+      }
+    }
+
+    // 4b. 2 脚中小元件与相邻电源/地符号或其他元件碰撞重叠 (sch_symbol_overlap)
+    const smallParts = parts.filter(p => p.pins.length === 2);
+    for (const p of smallParts) {
+      const pxs = p.pins.map(pin => Number(pin.getState_X()));
+      const pys = p.pins.map(pin => Number(pin.getState_Y()));
+      const isHoriz = Math.abs(pxs[0] - pxs[1]) >= Math.abs(pys[0] - pys[1]);
+      // 估算 2 脚阻容本体包围盒（含极板/图形）
+      const hx = isHoriz ? 16 : 10;
+      const hy = isHoriz ? 12 : 16;
+      for (const fl of flags) {
+        if (fl.ctype !== 'netflag') continue;
+        // 跳过刚好接在元件自身引脚末端的符号（仅查非直连撞体或过近重叠）
+        const dx = Math.abs(fl.x - p.x);
+        const dy = Math.abs(fl.y - p.y);
+        if (dx < hx + 10 && dy < hy + 6) {
+          addFinding(findings, 'warning', 'sch_symbol_overlap', `元件 ${p.des} @(${p.x}, ${p.y}) 与电源/地符号 '${fl.net}' @(${fl.x}, ${fl.y}) 间距过近发生图形重叠（dx=${dx.toFixed(0)}, dy=${dy.toFixed(0)}）`, { des: p.des, flagNet: fl.net, x: p.x, y: p.y, fx: fl.x, fy: fl.y });
+        }
+      }
+    }
+
+    // 4c. 水平元件默认下方文字与相邻下方导线/网络标签叠字 (sch_text_overlap)
+    const netLabels = await safeCall(() => eda.sch_PrimitiveText?.getAll?.(), [], limitations, 'sch_PrimitiveText.getAll') || [];
+    for (const p of smallParts) {
+      const pxs = p.pins.map(pin => Number(pin.getState_X()));
+      const pys = p.pins.map(pin => Number(pin.getState_Y()));
+      const isHoriz = Math.abs(pxs[0] - pxs[1]) >= Math.abs(pys[0] - pys[1]);
+      if (!isHoriz) continue;
+      // 水平 2 脚器件若紧上方/紧下方 15~25 raw 处有水平信号导线（常见于 10 raw 脚距 IC 旁边），默认下方参数文字极易与下方网络标签叠字
+      const closeBelowWire = wireSegs.some(([a, b]) => {
+        if (Math.abs(a[1] - b[1]) > 1) return false; // 仅查水平信号线
+        const wy = a[1];
+        const minX = Math.min(a[0], b[0]), maxX = Math.max(a[0], b[0]);
+        return wy < p.y - 5 && wy >= p.y - 25 && maxX >= p.x - 15 && minX <= p.x + 25;
+      });
+      if (closeBelowWire) {
+        addFinding(findings, 'warning', 'sch_text_overlap', `水平元件 ${p.des} @(${p.x}, ${p.y}) 下方紧邻水平信号线（距 <= 25 raw），下方参数文字易与网络标签叠字，建议将位号与参数值统一上移至元件上方水平并排`, { des: p.des, x: p.x, y: p.y });
+      }
+    }
+
   return buildResult('schematic', docInfo, {
     parts: parts.length,
     flags: flags.length,
