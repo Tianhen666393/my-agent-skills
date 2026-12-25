@@ -323,17 +323,17 @@ async function lintSchematic(docInfo) {
 
     // 4. 原理图碰撞与重叠审计：元件/符号重叠、GND/Power 反向扎线、参数文字与下方网络标签叠字
     // 4a. 电源/地符号反向扎进导线 (sch_flag_backwards)
-    // 嘉立创约定：Ground rot=0 尾巴朝下 (0,-1)；rot=90 尾巴朝右 (+1,0)；rot=180 尾巴朝上 (0,+1)；rot=270 尾巴朝左 (-1,0)
-    // 注意：以实际导线从锚点出发的方向 vec 与符号主体朝向 bodyDir 的点积判定；若导线与主体同向 (dot > 0.7)，说明符号反装扎进了导线！
+    // 经实机高清图实测确认的 getState_Rotation() 视觉主体朝向（从锚点指向符号横杠/主体外伸方向）：
+    // Ground: rot=0 朝下 (0,-1)；rot=90 朝右 (+1,0)；rot=180 朝上 (0,+1)；rot=270 朝左 (-1,0)
+    // Power:  rot=0 朝上 (0,+1)；rot=90 朝左 (-1,0)；rot=180 朝下 (0,-1)；rot=270 朝右 (+1,0)
+    // 注意：createNetFlag 传入角度与 getState_Rotation() 互为 (360 - r) % 360，此处基于落盘后的 getState_Rotation() 判定！
+    const gndBodyDir = { 0: [0, -1], 90: [1, 0], 180: [0, 1], 270: [-1, 0] };
+    const pwrBodyDir = { 0: [0, 1], 90: [-1, 0], 180: [0, -1], 270: [1, 0] };
     for (const fl of flags) {
       if (fl.ctype !== 'netflag') continue;
-      const r = ((Math.round(fl.rot) % 360) + 360) % 360;
+      const r = ((Math.round(fl.rot / 90) * 90) % 360 + 360) % 360;
       const isGnd = GND_NET_RE.test(fl.net);
-      // Ground rot=0 主体朝下 (0,-1), Power rot=0 主体朝上 (0,+1)；逆时针旋转 r 度
-      const rad = (r * Math.PI) / 180;
-      const baseX = 0, baseY = isGnd ? -1 : 1;
-      const bodyX = baseX * Math.cos(rad) - baseY * Math.sin(rad);
-      const bodyY = baseX * Math.sin(rad) + baseY * Math.cos(rad);
+      const [bodyX, bodyY] = (isGnd ? gndBodyDir[r] : pwrBodyDir[r]) || [0, isGnd ? -1 : 1];
       const fk = ptKey(fl.x, fl.y);
       const connectedWires = wireSegs.filter(([a, b]) => ptKey(a[0], a[1]) === fk || ptKey(b[0], b[1]) === fk);
       for (const [a, b] of connectedWires) {

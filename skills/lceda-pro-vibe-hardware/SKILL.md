@@ -66,7 +66,10 @@ cmd /c "lceda-pro invoke --session <SESSION_ID> --code-file <SKILL_DIR>/scripts/
 ## 4. 场景 B：通用规范在嘉立创 `eda.*` API 中的精准实现映射
 
 0. **规模边界与黄金组合流水线**：本技能最擅长**接管已有嘉立创工程做增量修改、规则/DRC 修复、KiCad 导入自愈及中小规模（数十颗器件内）原生绘制**；百颗器件以上多层复杂板从零生成，优先走 **`kicad-vibe-hardware` 离线生成与硬门禁 → 导入嘉立创 → 运行 `fix_kicad_import.js` 一键自愈**。
-1. **立创原厂库放置与引脚实测**：优先用 `eda.lib_Device.getByLcscIds(['C...'])` 或 `searchByProperties({ supplierId: 'C...' })` 调取带 3D 模型的原厂器件，放置后**必须调用 `getAllPinsByPrimitiveId` 实测引脚号**（立创原厂库 `LED` `1=A/2=K`、`SMA-KE-2` `5=RF/1~4=GND` 等与 KiCad 编号不同，绝不凭记忆硬连）。
+1. **立创原厂库放置、符号旋转避坑与改后必看图自检铁律**：
+   - 优先用 `eda.lib_Device.getByLcscIds(['C...'])` 或 `searchByProperties({ supplierId: 'C...' })` 调取带 3D 模型的原厂器件，放置后**必须调用 `getAllPinsByPrimitiveId` 实测引脚号与极性**（立创原厂库 `LED` `1=A/2=K`、`SMA-KE-2` `5=RF/1~4=GND` 等与 KiCad 编号不同，绝不凭记忆硬连）；
+   - **`createNetFlag` 旋转取反铁坑**：嘉立创 `eda.sch_PrimitiveComponent.createNetFlag` 传入的 `rotation` 参数在落盘后 `getState_Rotation()` 会变为 `(360 - r) % 360`；实测 `Ground` 朝左外伸（引脚在右）需 `getState_Rotation() === 270`（调用传 `90`），朝右外伸（引脚在左）需 `getState_Rotation() === 90`（调用传 `270`）；且 `netflag` 不允许 `modify()`，改位置/方向必须 `delete + createNetFlag`；
+   - **改完必导高清图多模态自检**：每次批量修改原理图或 PCB 后，**严禁只看 JSON 返回就交作业**；必须调用 `eda.dmt_EditorControl.getCurrentRenderedAreaImage()` 导出渲染图并裁剪局部放大图亲眼看图核验（查符号朝向、文字叠字、元件碰撞）以及跑 `eda.sch_Document.checkComponentOverlaps()`，确认眼见为实干净整齐后再汇报完工。
 2. **排针带框共网丝印入封装 API 要点**：
    - 创建框内引脚文字时，`pcb_PrimitiveString` 对齐枚举**必须传 `alignMode = 5`（`CENTER`）**，严禁误传 `2`（`LEFT_MIDDLE`）；
    - 若器件已在 PCB 生成板内封装实例，须通过 `lib_Footprint.openInEditor(comp.getState_Footprint().uuid, libUuid)` 直接编辑板内实例 `<pcbUuid>_<compId>` 并保存，画布方可立即生效且随器件移动。
