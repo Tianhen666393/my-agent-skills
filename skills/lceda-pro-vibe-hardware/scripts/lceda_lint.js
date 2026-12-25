@@ -732,10 +732,166 @@ async function lintPcb(docInfo) {
     }
   }
 
-  // 8d. pad_exit_micro_jog：贴片/通孔焊盘出口短折微步（0.05 ~ 8 mil）
+  // 8d. bend_inside_pad：走线在焊盘/过孔铜皮内部折弯（专治焊盘内小勾与贴片焊盘内提前起拐）
+  const bendInsidePadKeys = new Set();
+  for (const [key, vecs] of nodeDirs.entries()) {
+    if (vecs.length < 2) continue;
+    const [layerStr, net] = key.split('|');
+    if (!net || GND_NET_RE.test(net)) continue;
+    const layer = Number(layerStr);
+    const { x, y } = vecs[0];
+    // 确认确实是非共线折弯（存在两段夹角 < 175°）
+    let hasBend = false;
+    for (let i = 0; i < vecs.length && !hasBend; i++) {
+      for (let j = i + 1; j < vecs.length; j++) {
+        const dot = Math.max(-1, Math.min(1, vecs[i].ux * vecs[j].ux + vecs[i].uy * vecs[j].uy));
+        const ang = (Math.acos(dot) * 180) / Math.PI;
+        if (ang < 175.0) { hasBend = true; break; }
+      }
+    }
+    if (!hasBend) continue;
+    // 检查该折弯点是否落在同网焊盘铜皮内部（且偏离真实圆心 > 0.5 mil）
+    let matched = false;
+    for (const pad of pads) {
+      if (pad.net !== net) continue;
+      if (!pad.isThrough && pad.layer !== layer) continue;
+      const distCenter = Math.hypot(x - pad.x, y - pad.y);
+      if (distCenter <= 0.5) continue;
+      const inside = pad.isThrough
+        ? distCenter < Math.min(pad.hx, pad.hy) - 0.5
+        : (Math.abs(x - pad.x) < pad.hx - 0.5 && Math.abs(y - pad.y) < pad.hy - 0.5);
+      if (inside) {
+        bendInsidePadKeys.add(key);
+        addFinding(findings, 'warning', 'bend_inside_pad', `L${layer} 焊盘 ${pad.label} (${net}) 铜皮内部 @(${x.toFixed(1)}, ${y.toFixed(1)} mil) 存在折弯拐点（偏离圆心 ${distCenter.toFixed(2)} mil），应从圆心直出至焊盘外再拐弯`, { pad: pad.label, net, layer, x: Number(x.toFixed(2)), y: Number(y.toFixed(2)), offsetMil: Number(distCenter.toFixed(2)) });
+        matched = true;
+        break;
+      }
+    }
+    if (matched) continue;
+    // 也检查过孔铜皮内部偏心折弯
+    for (const v of viaList) {
+      if (v.net !== net) continue;
+      const distCenter = Math.hypot(x - v.x, y - v.y);
+      if (distCenter > 0.5 && distCenter < v.dia / 2 - 0.5) {
+        bendInsidePadKeys.add(key);
+        addFinding(findings, 'warning', 'bend_inside_pad', `L${layer} 过孔 ${v.pid} (${net}) 铜环内部 @(${x.toFixed(1)}, ${y.toFixed(1)} mil) 存在偏心折弯（偏离圆心 ${distCenter.toFixed(2)} mil），应从过孔圆心直出`, { viaId: v.pid, net, layer, x: Number(x.toFixed(2)), y: Number(y.toFixed(2)), offsetMil: Number(distCenter.toFixed(2)) });
+        break;
+      }
+    }
+  }
+
+  // 8e. off_center_pad_entry：走线端点落在通孔焊盘/过孔铜皮内却偏离真实圆心（> 0.5 mil）
+  const offCenterChecked = new Set();
+  for (const [key, vecs] of nodeDirs.entries()) {
+    if (vecs.length !== 1 || bendInsidePadKeys.has(key)) continue;
+    const [layerStr, net] = key.split('|');
+    if (!net || GND_NET_RE.test(net)) continue;
+    const layer = Number(layerStr);
+    const { x, y, pid } = vecs[0];
+    for (const pad of pads) {
+      if (!pad.isThrough || pad.net !== net) continue;
+      const distCenter = Math.hypot(x - pad.x, y - pad.y);
+      if (distCenter > 0.5 && distCenter < Math.min(pad.hx, pad.hy) - 0.5) {
+        const dedup = `${layer}|${pad.label}|${pid}`;
+        if (!offCenterChecked.has(dedup)) {
+          offCenterChecked.add(dedup);
+          addFinding(findings, 'warning', 'off_center_pad_entry', `L${layer} 走线 ${pid} (${net}) 偏心接入通孔焊盘 ${pad.label}，端点偏离圆心 ${distCenter.toFixed(2)} mil`, { pid, pad: pad.label, net, layer, x: Number(x.toFixed(2)), y: Number(y.toFixed(2)), offsetMil: Number(distCenter.toFixed(2)) });
+        }
+        break;
+      }
+    }
+    for (const v of viaList) {
+      if (v.net !== net) continue;
+      const distCenter = Math.hypot(x - v.x, y - v.y);
+      if (distCenter > 0.5 && distCenter < v.dia / 2 - 0.5) {
+        const dedup = `${layer}|${v.pid}|${pid}`;
+        if (!offCenterChecked.has(dedup)) {
+          offCenterChecked.add(dedup);
+          addFinding(findings, 'warning', 'off_center_pad_entry', `L${layer} 走线 ${pid} (${net}) 偏心接入过孔 ${v.pid}，端点偏离圆心 ${distCenter.toFixed(2)} mil`, { pid, viaId: v.pid, net, layer, x: Number(x.toFixed(2)), y: Number(y.toFixed(2)), offsetMil: Number(distCenter.toFixed(2)) });
+        }
+        break;
+      }
+    }
+  }
+
+  // 8f. short_via_hop：非电源/非地信号网短距连续换层（两颗同网过孔经同层纯走线直连且无焊盘，中心距 <= 260 mil）
+  const segByLayerNet = new Map();
+  copperLines.forEach((seg, idx) => {
+    if (!seg.net || GND_NET_RE.test(seg.net) || PWR_NET_RE.test(seg.net)) return;
+    const k = `${seg.layer}|${seg.net}`;
+    if (!segByLayerNet.has(k)) segByLayerNet.set(k, []);
+    segByLayerNet.get(k).push(idx);
+  });
+  const reportedViaPairs = new Set();
+  for (const [k, idxs] of segByLayerNet.entries()) {
+    const [layerStr, net] = k.split('|');
+    const layer = Number(layerStr);
+    const netVias = viasByNet.get(net) || [];
+    if (netVias.length < 2) continue;
+    // 在单层内做连通分量划分（仅同层端点相连）
+    const localEnd = new Map();
+    const localAdj = new Map();
+    for (const idx of idxs) {
+      localAdj.set(idx, []);
+      const s = copperLines[idx];
+      for (const pk of [ptKey(s.x1, s.y1), ptKey(s.x2, s.y2)]) {
+        if (!localEnd.has(pk)) localEnd.set(pk, []);
+        for (const o of localEnd.get(pk)) {
+          localAdj.get(idx).push(o);
+          localAdj.get(o).push(idx);
+        }
+        localEnd.get(pk).push(idx);
+      }
+    }
+    const localVis = new Set();
+    for (const startIdx of idxs) {
+      if (localVis.has(startIdx)) continue;
+      const q = [startIdx];
+      localVis.add(startIdx);
+      const compSegs = [];
+      let touchesAnyPad = false;
+      const touchedVias = new Map();
+      while (q.length > 0) {
+        const cur = q.pop();
+        const s = copperLines[cur];
+        compSegs.push(s);
+        if (insideSameNetPad(layer, net, s.x1, s.y1) || insideSameNetPad(layer, net, s.x2, s.y2)) {
+          touchesAnyPad = true;
+        }
+        for (const v of netVias) {
+          if (pointToSegDist(v.x, v.y, s.x1, s.y1, s.x2, s.y2) <= v.dia / 2 + 1.0) {
+            touchedVias.set(v.pid, v);
+          }
+        }
+        for (const nxt of (localAdj.get(cur) || [])) {
+          if (!localVis.has(nxt)) { localVis.add(nxt); q.push(nxt); }
+        }
+      }
+      if (!touchesAnyPad && touchedVias.size >= 2) {
+        const vArr = Array.from(touchedVias.values());
+        for (let i = 0; i < vArr.length; i++) {
+          for (let j = i + 1; j < vArr.length; j++) {
+            const d = Math.hypot(vArr[i].x - vArr[j].x, vArr[i].y - vArr[j].y);
+            if (d <= 260) {
+              const pairKey = [vArr[i].pid, vArr[j].pid].sort().join('|');
+              if (!reportedViaPairs.has(pairKey)) {
+                reportedViaPairs.add(pairKey);
+                addFinding(findings, 'warning', 'short_via_hop', `L${layer} 信号网 ${net} 在 @(${vArr[i].x.toFixed(1)}, ${vArr[i].y.toFixed(1)}) 与 @(${vArr[j].x.toFixed(1)}, ${vArr[j].y.toFixed(1)} mil) 之间仅相距 ${d.toFixed(1)} mil (${(d / 39.37).toFixed(2)} mm) 连续打双过孔换层（无焊盘分支），请核查能否合并或单层直通`, { net, layer, via1: vArr[i].pid, via2: vArr[j].pid, distMil: Number(d.toFixed(1)), segCount: compSegs.length });
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // 8g. pad_exit_micro_jog：贴片/通孔焊盘出口短折微步（0.05 ~ 8 mil，排除已由 bend_inside_pad/off_center_pad_entry 精准捕获的项）
   for (const seg of copperLines) {
     if (!seg.net || GND_NET_RE.test(seg.net)) continue;
     if (midJogFlaggedPids.has(seg.pid)) continue;
+    const k1 = `${seg.layer}|${seg.net}|${ptKey(seg.x1, seg.y1)}`;
+    const k2 = `${seg.layer}|${seg.net}|${ptKey(seg.x2, seg.y2)}`;
+    if (bendInsidePadKeys.has(k1) || bendInsidePadKeys.has(k2)) continue;
     const segLen = seg.len;
     if (segLen < 0.05 || segLen > 8.0) continue;
     for (const pad of pads) {
@@ -804,9 +960,22 @@ async function lintPcb(docInfo) {
 function buildResult(mode, docInfo, stats, findings, limitations) {
   const counts = { error: 0, warning: 0, info: 0 };
   const byRule = {};
+  const groupedSummary = {};
   for (const f of findings) {
     counts[f.severity] = (counts[f.severity] || 0) + 1;
     byRule[f.rule] = (byRule[f.rule] || 0) + 1;
+    // 按器件或网络聚合高频告警，防止 50+ 条散落坐标淹没系统性根因
+    const m = f.meta || {};
+    let groupKey = null;
+    if (m.pad && typeof m.pad === 'string') {
+      groupKey = m.pad.split('.')[0];
+    } else if (m.net && typeof m.net === 'string') {
+      groupKey = m.net;
+    }
+    if (groupKey && ['bend_inside_pad', 'off_center_pad_entry', 'short_via_hop', 'pad_exit_micro_jog', 'mid_trace_micro_jog'].includes(f.rule)) {
+      if (!groupedSummary[f.rule]) groupedSummary[f.rule] = {};
+      groupedSummary[f.rule][groupKey] = (groupedSummary[f.rule][groupKey] || 0) + 1;
+    }
   }
   return {
     mode,
@@ -816,6 +985,7 @@ function buildResult(mode, docInfo, stats, findings, limitations) {
     strictPassed: counts.error === 0 && counts.warning === 0,
     counts,
     byRule,
+    groupedSummary,
     stats,
     limitations,
     findings: findings.slice(0, 80),
