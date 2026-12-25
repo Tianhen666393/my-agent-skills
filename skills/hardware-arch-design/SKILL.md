@@ -31,7 +31,7 @@ description: 硬件系统架构调研、核心芯片自主选型、多方案 PK 
 - 工艺与装配偏好（手焊友好度如拒用极密 BGA/0201、4 层免费尺寸 `≤ 100×100 mm`、优先立创基础库降 SMT 换料费）。
 
 ### 阶段 2：并行调研与多方案 PK（严禁单方案拍脑袋）
-- 对复杂或陌生选型，采用并行调研（查芯片官网/选型表/立创商城库存与单价），整理 **2~3 套可行架构方案**，输出结构化对比表：
+- 对复杂或陌生选型，采用并行调研（优先联动已配置的芯片与元器件 MCP：**`pcbparts`** 检索嘉立创 65 万+ 现货基础/扩展库、阶梯价、平替料 `jlc_find_alternatives`、生命周期 `part_lifecycle` 及 Mouser/DigiKey 参数；**`adi-datasheets`** 直查 ADI / LTC / MAX 官方规格；**`microchip`** 直查 Microchip / AVR 官方规格与库存），整理 **2~3 套可行架构方案**，输出结构化对比表：
   - 核心 IC 型号与封装（标明是否好手焊、立创 `LCSC` 料号与大致单价）；
   - 关键指标达成度（带宽/纹波/效率/精度/温升）；
   - 优缺点、潜在风险及适用场景，并给出**明确推荐方案**。
@@ -39,7 +39,7 @@ description: 硬件系统架构调研、核心芯片自主选型、多方案 PK 
 
 ### 阶段 3：Datasheet-First 逐脚硬核验（杜绝 AI 引脚幻觉）
 方案拍板后、动手画图前，对每颗核心 IC 强制执行：
-1. **核验真实引脚与极限参数**：查阅官方 PDF Datasheet（或用 `easyeda2kicad --symbol --lcsc_id=Cxxxxx` 拉回嘉立创原版符号核对引脚表），严禁凭记忆猜引脚编号。
+1. **核验真实引脚与极限参数**：查阅官方 PDF Datasheet（**ADI / LTC / MAX** 优先调 `adi-datasheets` MCP 的 `get_specifications` / `get_section` / `get_curve_data` 取官方规格表、引脚章节与数字化曲线 CSV；**Microchip / AVR** 调 `microchip` MCP 的 `get_full_product_profile` / `search_microchip_product_documents`；立创现货器件可结合 `pcbparts` MCP 的 `jlc_get_pinout` 与 `easyeda2kicad --symbol --lcsc_id=Cxxxxx` 交叉核对引脚表），严禁凭记忆猜引脚编号。
 2. **核算全部外围关键公式**：
    - 电源类：FB 分压公式、电感峰值/饱和电流、输入/输出容值与耐压、LDO 功耗 $P=(V_{\text{in}}-V_{\text{out}})I$、热阻温升 $T_j = T_a + P\theta_{JA}$、自恢复保险丝 $I_{\text{hold}}/I_{\text{trip}}$；
    - 模拟/时钟类：滤波器/运放增益与带宽、晶振匹配电容 $C=2(C_L-C_{\text{stray}})$、ESD 寄生电容与高速串联匹配电阻；
@@ -52,7 +52,7 @@ description: 硬件系统架构调研、核心芯片自主选型、多方案 PK 
 1. **`架构与选型方案书.md`**：需求指标、多方案 PK 结论、电源树与信号链框图、关键参数计算过程。
 2. **`BOM_选型说明.md`**：器件位号规划、型号、阻容值/耐压/精度、封装（贴片阻容默认 `Allegro_Passives`，其余标明 `LCSC` 编号）及选型理由。
 3. **`datasheet_constraints.md`**：核心 IC 真实引脚表、必接外围约束、**带原文溯源的红线参数**与防踩坑清单（供下游 `kicad-vibe-hardware` / `lceda-pro-vibe-hardware` 绘图及独立盲审子代理逐条对照验错）：
-   - 关键限值与基准（`Vref`、晶振 `CL`、IO 绝对最大耐压、$\theta_{JA}$、额定电流）必须标注 **`PDF 文件名 + 页码 + 表格/原文依据`**（优先取参数表行，不凭特性曲线目测拍脑袋）；
+   - 关键限值与基准（`Vref`、晶振 `CL`、IO 绝对最大耐压、$\theta_{JA}$、额定电流）必须标注 **`PDF 文件名 + 页码 + 表格/原文依据`**（或 `adi-datasheets` MCP 返回的官方手册修订版号与数字化曲线 CSV，优先取参数表行或数字化曲线，严禁凭截图目测拍脑袋）；
    - 显式列出关键拓扑断言（必须直连/同网、禁止短接、关键阻容标称值与公差窗口、必标 `NC` 引脚），且注明标为 `DNP` 的器件不充当去耦/上拉/保护达标项。
 
 ---
