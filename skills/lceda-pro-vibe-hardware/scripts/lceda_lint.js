@@ -275,22 +275,59 @@ async function lintSchematic(docInfo) {
         }
       }
     }
-    // 去耦电容距 IC 电源引脚过远
+    // 去耦电容距 IC 电源引脚过远 + 输出原理图归属表（三阶段闭环的阶段 1）
+    const decouplingMap = [];
     if (icPowerPinPts.length > 0) {
+      // 同时收集带标签的 IC 电源引脚，便于精确指明归属
+      const icPowerPinInfo = [];
       for (const p of parts) {
-        if (!/^C\d+$/i.test(p.des) || p.pins.length !== 2) continue;
-        const onPwr = p.pins.some(pin => {
+        if (!/^U\d+$/i.test(p.des) || p.pins.length < 4) continue;
+        for (const pin of p.pins) {
+          const pname = String(pin.getState_PinName?.() || '');
+          const pnum = String(pin.getState_PinNumber?.() || '');
           const r = ufind(ptKey(pin.getState_X(), pin.getState_Y()));
           const m = compMembers.get(r);
-          return m && m.flags.some(n => PWR_NET_RE.test(n) && !GND_NET_RE.test(n));
+          const pwrNet = m ? (m.flags.find(n => PWR_NET_RE.test(n) && !GND_NET_RE.test(n)) || '') : '';
+          if (PWR_NET_RE.test(pname) || pwrNet) {
+            icPowerPinInfo.push({ ic: p.des, pin: pnum, name: pname, net: pwrNet, x: Number(pin.getState_X()), y: Number(pin.getState_Y()) });
+          }
+        }
+      }
+      for (const p of parts) {
+        if (!/^C\d+$/i.test(p.des) || p.pins.length !== 2) continue;
+        let capPwrNet = '';
+        for (const pin of p.pins) {
+          const r = ufind(ptKey(pin.getState_X(), pin.getState_Y()));
+          const m = compMembers.get(r);
+          const hit = m ? m.flags.find(n => PWR_NET_RE.test(n) && !GND_NET_RE.test(n)) : '';
+          if (hit) { capPwrNet = hit; break; }
+        }
+        if (!capPwrNet) continue;
+        const cands = icPowerPinInfo
+          .filter(ip => !ip.net || ip.net === capPwrNet)
+          .map(ip => ({ ...ip, d: Math.abs(p.x - ip.x) + Math.abs(p.y - ip.y) }))
+          .sort((a, b) => a.d - b.d);
+        const best = cands[0];
+        const dmin = best ? best.d : 9999;
+        decouplingMap.push({
+          cap: p.des,
+          net: capPwrNet,
+          assignedIcPin: dmin <= 120 && best ? `${best.ic}.${best.pin}(${best.name})` : 'UNASSIGNED',
+          distRaw: Number(dmin.toFixed(0)),
         });
-        if (!onPwr) continue;
-        const dmin = Math.min(...icPowerPinPts.map(([ix, iy]) => Math.abs(p.x - ix) + Math.abs(p.y - iy)));
         if (dmin > 120) {
-          addFinding(findings, 'warning', 'decap_far', `去耦电容 ${p.des} 距最近 IC 电源脚 ${dmin.toFixed(0)} raw (> 120)，请就近移至对应芯片电源脚旁`);
+          addFinding(findings, 'warning', 'decap_far', `去耦电容 ${p.des} (${capPwrNet}) 距最近 IC 电源脚 ${dmin.toFixed(0)} raw (> 120)，严禁排成一排孤立挂标签，请就近移至对应芯片电源脚旁直连`, { cap: p.des, net: capPwrNet, distRaw: Number(dmin.toFixed(0)) });
         }
       }
     }
+
+  return buildResult('schematic', docInfo, {
+    parts: parts.length,
+    flags: flags.length,
+    wires: allWires.length,
+    totalPins,
+    decouplingMap,
+  }, findings, limitations);
   }
 
   return buildResult('schematic', docInfo, {
@@ -929,6 +966,58 @@ async function lintPcb(docInfo) {
     }
   }
 
+  // 8h. 去耦电容 PCB 布局与同层直连核查（三阶段闭环的阶段 2 & 阶段 3）
+  const icPwrPads = pads.filter(p => /^U\d+$/i.test(p.des) && !p.isThrough && p.net && PWR_NET_RE.test(p.net) && !GND_NET_RE.test(p.net));
+  const capPadsByDes = new Map();
+  for (const p of pads) {
+    if (!/^C\d+$/i.test(p.des)) continue;
+    if (!capPadsByDes.has(p.des)) capPadsByDes.set(p.des, []);
+    capPadsByDes.get(p.des).push(p);
+  }
+  function sameLayerDirectConnected(net, layer, pA, pB) {
+    const segs = copperLines.filter(s => s.net === net && s.layer === layer);
+    if (segs.length === 0) return false;
+    const n = segs.length;
+    const vis = new Uint8Array(n);
+    const q = [];
+    for (let i = 0; i < n; i++) {
+      if (pointToSegDist(pA.x, pA.y, segs[i].x1, segs[i].y1, segs[i].x2, segs[i].y2) <= 22) { vis[i] = 1; q.push(i); }
+    }
+    while (q.length > 0) {
+      const cur = q.pop();
+      const s = segs[cur];
+      if (pointToSegDist(pB.x, pB.y, s.x1, s.y1, s.x2, s.y2) <= 22) return true;
+      for (let j = 0; j < n; j++) {
+        if (vis[j]) continue;
+        const o = segs[j];
+        if (
+          Math.hypot(s.x1 - o.x1, s.y1 - o.y1) <= 2 || Math.hypot(s.x1 - o.x2, s.y1 - o.y2) <= 2 ||
+          Math.hypot(s.x2 - o.x1, s.y2 - o.y1) <= 2 || Math.hypot(s.x2 - o.x2, s.y2 - o.y2) <= 2
+        ) { vis[j] = 1; q.push(j); }
+      }
+    }
+    return false;
+  }
+  for (const [capDes, cpads] of capPadsByDes.entries()) {
+    if (cpads.length !== 2) continue;
+    const pwrPad = cpads.find(p => p.net && PWR_NET_RE.test(p.net) && !GND_NET_RE.test(p.net));
+    const gndPad = cpads.find(p => p.net && GND_NET_RE.test(p.net));
+    if (!pwrPad || !gndPad) continue;
+    const cands = icPwrPads
+      .filter(ip => ip.net === pwrPad.net)
+      .map(ip => ({ ip, distMm: Math.hypot(ip.x - pwrPad.x, ip.y - pwrPad.y) / 39.37007874 }))
+      .sort((a, b) => a.distMm - b.distMm);
+    if (cands.length === 0) continue;
+    const best = cands[0];
+    if (best.distMm > 4.0) {
+      addFinding(findings, 'warning', 'decoupling_far_from_ic', `去耦电容 ${capDes} (${pwrPad.net}) 距最近同网 IC 电源脚 ${best.ip.label} 达 ${best.distMm.toFixed(2)} mm (> 4.0 mm)，疑似放错位置或远离归属引脚`, { cap: capDes, net: pwrPad.net, nearestIcPin: best.ip.label, distMm: Number(best.distMm.toFixed(2)) });
+    }
+    const direct = best.ip.layer === pwrPad.layer && sameLayerDirectConnected(pwrPad.net, pwrPad.layer, pwrPad, best.ip);
+    if (!direct) {
+      addFinding(findings, 'warning', 'decoupling_no_direct_trace', `去耦电容 ${capDes} (${pwrPad.net}, L${pwrPad.layer}) 与最近 IC 电源脚 ${best.ip.label} (L${best.ip.layer}, 距 ${best.distMm.toFixed(2)} mm) 无同层铜箔直连（疑似各打过孔走内层导致高频去耦失效）`, { cap: capDes, net: pwrPad.net, nearestIcPin: best.ip.label, distMm: Number(best.distMm.toFixed(2)), layer: pwrPad.layer });
+    }
+  }
+
   // 8e. mounting_hole_grid：定位孔（MH*）正交中心距核对 10.0 mm (1 cm) 整数倍
   const allStandalonePads = (await safeCall(() => eda.pcb_PrimitivePad.getAll(), [], limitations, 'pcb_PrimitivePad.getAll')) || [];
   const mhPads = allStandalonePads
@@ -974,7 +1063,7 @@ function buildResult(mode, docInfo, stats, findings, limitations) {
     } else if (m.net && typeof m.net === 'string') {
       groupKey = m.net;
     }
-    if (groupKey && ['bend_inside_pad', 'off_center_pad_entry', 'short_via_hop', 'pad_exit_micro_jog', 'mid_trace_micro_jog'].includes(f.rule)) {
+    if (groupKey && ['bend_inside_pad', 'off_center_pad_entry', 'short_via_hop', 'pad_exit_micro_jog', 'mid_trace_micro_jog', 'decoupling_far_from_ic', 'decoupling_no_direct_trace', 'decap_far'].includes(f.rule)) {
       if (!groupedSummary[f.rule]) groupedSummary[f.rule] = {};
       groupedSummary[f.rule][groupKey] = (groupedSummary[f.rule][groupKey] || 0) + 1;
     }
