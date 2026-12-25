@@ -455,7 +455,9 @@ async function lintPcb(docInfo) {
       continue;
     }
 
-    if (insideSameNetPad(layer, net, x, y)) continue;
+    // 焊盘内部及过孔真实圆心（<= 1.0 mil）处允许正交 90° 进出，不误报为裸露直角拐角
+    const atViaCenter = viaList.some(v => v.net === net && Math.hypot(v.x - x, v.y - y) <= 1.0);
+    if (insideSameNetPad(layer, net, x, y) || atViaCenter) continue;
     const uniq = [];
     for (const v of vecs) {
       if (!uniq.some(u => Math.hypot(v.ux - u.ux, v.uy - u.uy) < 0.02)) uniq.push(v);
